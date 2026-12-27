@@ -94,6 +94,14 @@ otoczenie, więc nadal sprawdzaj poprawki przy każdej aktualizacji.
 
 Te usterki okno pokazuje jako stan `jitter` z przyciskiem „Napraw”.
 
+## Hasło administratora
+
+Po 3 nieudanych próbach `pam_faillock` blokuje konto na 10 minut i odrzuca także dobre hasło,
+a `sudo` tego nie wyjaśnia. Zamknięcie okna hasła też liczy się jako próba. `password_tries`
+czyta stan z `faillock`, a okno i `start_sudo` mówią, ile zostało. Nie zdejmuj tej blokady
+z poziomu programu. `tests/stubs/sudo` zawsze się zgadza, więc zmiany w tym miejscu sprawdź
+z prawdziwym `sudo` i kontem próbnym, np. w `unshare --map-auto --map-root-user` z kopią `sudo`.
+
 ## Motywy blokady z qylock
 
 Lista `QYLOCK_THEMES` to wszystkie 44 ekrany z https://github.com/Darkkal44/qylock w commicie

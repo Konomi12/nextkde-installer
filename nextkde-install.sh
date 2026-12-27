@@ -192,11 +192,52 @@ as_root() {
     if [[ -n "$GUI_ASK" ]]; then sudo -A "$@"; else sudo "$@"; fi
 }
 
+# Po kilku nieudanych próbach pam_faillock blokuje konto i odrzuca także dobre hasło,
+# a sudo o tym nie mówi. Zamknięcie okna hasła też liczy się jako nieudana próba.
+# Te dwie funkcje tylko czytają stan; blokady nie zdejmujemy.
+faillock_value() {
+    local value
+    value=$(sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p" /etc/security/faillock.conf 2>/dev/null | tail -n 1)
+    echo "${value:-$2}"
+}
+# Wypisuje "PRÓBY LIMIT SEKUNDY_DO_KOŃCA_BLOKADY" (0, gdy konto nie jest zablokowane).
+password_tries() {
+    local deny unlock interval now day time rest last=0 count=0 left=0 stamps=() stamp
+    deny=$(faillock_value deny 3); unlock=$(faillock_value unlock_time 600); interval=$(faillock_value fail_interval 900)
+    now=$(date +%s)
+    while read -r day time rest; do
+        if [[ "$day" == [0-9]*-*-* && "$rest" == *V ]]; then stamps+=("$(date -d "$day $time" +%s 2>/dev/null || echo 0)"); fi
+    done < <(faillock --user "$(id -un)" 2>/dev/null || true)
+    for stamp in "${stamps[@]}"; do if (( stamp > last )); then last=$stamp; fi; done
+    for stamp in "${stamps[@]}"; do if (( last - stamp < interval )); then count=$((count + 1)); fi; done
+    if (( now - last >= interval )); then count=0; fi
+    if (( deny > 0 && count >= deny )); then
+        # unlock_time = 0 oznacza blokadę do odwołania
+        if (( unlock == 0 )); then left=-1; elif (( last + unlock > now )); then left=$((last + unlock - now)); else count=0; fi
+    fi
+    echo "$count $deny $left"
+}
+explain_password() {
+    # $1: treść, gdy konto nie jest zablokowane
+    local count deny left
+    read -r count deny left < <(password_tries)
+    if (( left > 0 )); then
+        die "System zablokował Twoje konto po $count nieudanych próbach i odrzuca teraz nawet dobre hasło. Odczekaj $(( (left + 59) / 60 )) min i spróbuj ponownie."
+    elif (( left < 0 )); then die "System zablokował Twoje konto po $count nieudanych próbach. Odblokować je może administrator."
+    elif [[ -n "$1" ]]; then die "$1"; fi
+}
+
 start_sudo() {
     [[ -z "$SUDO_KEEPALIVE_PID" ]] || return 0
     step "Uprawnienia administratora"
     printf '  Hasło jest potrzebne do pakietów i wtyczek KWin w /usr.\n'
-    as_root -v || die "Nie udało się uzyskać uprawnień sudo."
+    if ! sudo -n -v 2>/dev/null; then
+        explain_password ""
+        if [[ " $(id -nG) " != *" wheel "* && " $(id -nG) " != *" sudo "* ]]; then
+            warn "to konto nie jest w grupie wheel ani sudo, więc może nie mieć uprawnień administratora"
+        fi
+        as_root -v || explain_password "Nie podano hasła albo system go nie przyjął. Sprawdź w Terminalu poleceniem sudo -v, czy to samo hasło tam działa."
+    fi
     ( while kill -0 "$$" 2>/dev/null; do sudo -n -v 2>/dev/null || exit 0; sleep 50; done ) \
         </dev/null >/dev/null 2>&1 &
     SUDO_KEEPALIVE_PID=$!
@@ -1678,6 +1719,7 @@ main() {
     while (( $# )); do
         case "$1" in
             --check) CHECK_ONLY=1 ;;
+            --password-tries) password_tries; exit 0 ;;   # dla okna hasła
             -y|--yes) ASSUME_YES=1 ;;
             --force) FORCE=1 ;;
             --appearance-only) APPEARANCE_ONLY=1 ;;

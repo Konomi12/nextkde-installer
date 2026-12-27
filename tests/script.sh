@@ -9,6 +9,12 @@ state() { NEXTKDE_ASK_CMD=/usr/bin/false bash /tmp/i.sh --check 2>/dev/null | se
 bin="$HOME/.local/bin/kos-settings"; anim=Effect-kos_dock_window_animation
 
 is "stan przed instalacją" "$(state)" none
+tries() { echo "$*" > /tmp/state/faillock; bash /tmp/i.sh --password-tries | sed -E 's/ (59.|600)$/ blokada/'; }
+is "licznik haseł: brak prób" "$(tries)" "0 3 0"
+is "licznik haseł: jedna próba" "$(tries 5)" "1 3 0"
+is "licznik haseł: konto zablokowane" "$(tries 9 6 3)" "3 3 blokada"
+is "licznik haseł: blokada minęła" "$(tries 700 650 620)" "0 3 0"
+rm /tmp/state/faillock
 run --yes; is "świeża instalacja: kod wyjścia" $? 0
 is "stan po instalacji" "$(state)" current
 is "styl" "$(get kdeglobals KDE widgetStyle)" kvantum

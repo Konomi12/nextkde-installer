@@ -125,6 +125,9 @@ class Prompt(QDialog):
             self.field.setPlaceholderText("Hasło")
             self.field.setAccessibleName("Hasło administratora")
             box.addWidget(self.field)
+            self.show_button = button("Pokaż hasło", "link", self.toggle_password)
+            self.show_button.setAutoDefault(False)
+            box.addWidget(self.show_button, alignment=Qt.AlignmentFlag.AlignLeft)
         row = QHBoxLayout()
         row.addStretch()
         row.addWidget(button(reject, action=self.reject))
@@ -134,6 +137,29 @@ class Prompt(QDialog):
         box.addLayout(row)
         if self.field:
             self.field.setFocus()
+
+    def toggle_password(self):
+        hidden = self.field.echoMode() == QLineEdit.EchoMode.Password
+        self.field.setEchoMode(QLineEdit.EchoMode.Normal if hidden else QLineEdit.EchoMode.Password)
+        self.show_button.setText("Ukryj hasło" if hidden else "Pokaż hasło")
+        self.field.setFocus()
+
+
+def password_text():
+    """Treść okna hasła: ile prób zostało, zanim system zablokuje konto."""
+    text = "Podaj hasło, którym logujesz się do tego komputera. Jest potrzebne do pakietów i wtyczek KWin."
+    try:
+        out = subprocess.run(["bash", str(SCRIPT), "--password-tries"], env=USER_ENV, capture_output=True, text=True, timeout=5).stdout
+        count, limit, left = map(int, out.split())
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return text
+    if left:
+        minutes = f"Odczekaj {(left + 59) // 60} min" if left > 0 else "Poproś administratora o odblokowanie"
+        return f"System zablokował konto po {count} nieudanych próbach i odrzuca teraz nawet dobre hasło.\n\n{minutes}, a na razie wybierz Anuluj."
+    if count and limit:
+        text += (f"\n\nNieudane próby: {count} z {limit}. Potem system zablokuje konto na kilka minut, "
+                 "więc sprawdź hasło przyciskiem poniżej.")
+    return text
 
 
 class Window(QWidget):
@@ -479,8 +505,7 @@ def main():
     if command == "--ask":
         return 0 if Prompt("Instalator NextKDE", sys.argv[2], "Tak", "Nie").exec() else 1
     if command == "--askpass":
-        dialog = Prompt("Potrzebne hasło", "Podaj hasło administratora, żeby zainstalować pakiety i wtyczki KWin.\n\n"
-                        "Jeśli to okno pojawia się ponownie, poprzednie hasło było błędne.", "Dalej", "Anuluj", password=True)
+        dialog = Prompt("Potrzebne hasło", password_text(), "Dalej", "Anuluj", password=True)
         if not dialog.exec():
             return 1
         print(dialog.field.text())
