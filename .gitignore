@@ -1,4 +1,4 @@
 /.appimage-build/
-/.sandbox/
+/.sandbox*/
 /*.AppImage
 __pycache__/
