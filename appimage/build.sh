@@ -30,7 +30,9 @@ for plugin in platforms/libqwayland platforms/libqxcb platforms/libqoffscreen pl
     cp -a "$src/PySide6/Qt/plugins/$plugin"*.so "$site/PySide6/Qt/plugins/${plugin%/*}/"
 done
 find . -name '__pycache__' -prune -exec rm -rf {} + ; find . -name '*.pyi' -delete
-"$app/python/bin/python3" -I -m compileall -q --invalidation-mode unchecked-hash lib >/dev/null || true
+# -B i -f: bez nich w plikach .pyc zostaje ścieżka z komputera, na którym powstał AppImage.
+"$app/python/bin/python3" -I -B -m compileall -q -f --invalidation-mode unchecked-hash lib >/dev/null || true
+if grep -rqF --include='*.pyc' "$work" "$app"; then echo "W plikach .pyc została ścieżka z tego komputera." >&2; exit 1; fi
 cp -a "$here"/{app.py,AppRun,bin,logo.png,logo-dark.png,arrow.png,nextkde-installer.desktop} "$app/"
 cp "$here/../nextkde-install.sh" "$app/"; cp -r "$here/../qylock" "$app/"
 cp "$here/logo.png" "$app/nextkde-installer.png"; ln -sf nextkde-installer.png "$app/.DirIcon"

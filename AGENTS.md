@@ -92,6 +92,13 @@ otoczenie, więc nadal sprawdzaj poprawki przy każdej aktualizacji.
   miejscach. Usuń ją, gdy `_onWheel` przestanie zwracać `false` na końcu listy. Do odtworzenia
   potrzebne są zdarzenia `QWheelEvent` z `Qt::MouseEventSynthesizedBySystem` i fazami.
 
+- `fix_scrollbars`: to błąd Kvantum 1.1.9, nie NextKDE. Gdy lista ledwo mieści się w oknie, paski
+  przewijania włączają się i wyłączają bez końca (`QListView::updateGeometries`) i program pada.
+  Dolphin padał tak przy pytaniu o usunięcie kilku plików, na ekranie o skali 1 obok ekranu 1,5.
+  Breeze tego nie ma. `scrollbar_in_view=true` w motywie WhiteSur usuwa pętlę. Do odtworzenia
+  potrzebne są dwa ekrany (`kwin_wayland --virtual --output-count 2`) o różnej skali.
+  Usuń to, gdy nowsze Kvantum przejdzie taką próbę z `scrollbar_in_view=false`.
+
 Te usterki okno pokazuje jako stan `jitter` z przyciskiem „Napraw”.
 
 ## Hasło administratora

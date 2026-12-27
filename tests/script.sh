@@ -47,6 +47,16 @@ cp "$HOME/NextKde/shared/qml/foundation/KosKineticScroll.qml" "${scrolls[0]}"
 is "wykrywa przewijanie po aktualizacji" "$(state)" jitter
 run --appearance-only; is "naprawia je" "$(state) $(cmp "${scrolls[0]}" "${scrolls[1]}" && echo tak)" "current tak"
 
+theme="$HOME/.config/Kvantum/WhiteSur-opaque"
+bars() { cat "$theme"/*.kvconfig | grep -cx 'scrollbar_in_view=true'; }
+is "paski przewijania poprawione od razu" "$(bars)" 2
+sed -i 's/^scrollbar_in_view=true$/scrollbar_in_view=false/' "$theme"/*.kvconfig   # starszy instalator
+is "wykrywa paski, przez które pada Dolphin" "$(state)" jitter
+run --appearance-only; is "naprawia je" "$(state) $(bars)" "current 2"
+sed -i 's/^scrollbar_in_view=.*/scrollbar_in_view=inaczej/' "$theme"/*.kvconfig
+is "zmieniony motyw to nie usterka" "$(state)" current
+sed -i 's/^scrollbar_in_view=.*/scrollbar_in_view=true/' "$theme"/*.kvconfig
+
 # NextKDE zmieniło kod: poprawka ma się pominąć, a pliki zostać nietknięte
 sed 's/if (!movesVertical && !movesHorizontal)/if (nothingMoves())/' "$HOME/NextKde/shared/qml/foundation/KosKineticScroll.qml" > /tmp/state/nowy.qml
 cp /tmp/state/nowy.qml "${scrolls[0]}"

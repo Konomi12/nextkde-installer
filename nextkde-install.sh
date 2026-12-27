@@ -405,6 +405,7 @@ print_state() {
     if chinese_lock; then warn "ekran blokady NextKDE jest po chińsku"; fi
     if double_password; then warn "ekran blokady NextKDE może wymagać hasła dwa razy"; fi
     if unsafe_gtk_module; then warn "niektóre programy GTK, np. Spotify, mogą się nie uruchamiać"; fi
+    if crashing_lists; then warn "Dolphin może się zamykać przy usuwaniu kilku plików"; fi
     if jumpy_scroll; then warn "lista aplikacji może wracać na początek przy przewijaniu touchpadem"; fi
     if slow_settings; then warn "okno Ustawień NextKDE może lagować przy zmianie rozmiaru"; fi
     ok "wygląd: styl $(current_style), ikony $(current_icons), ekran blokady $(current_lock)"
@@ -525,6 +526,28 @@ mixed_icons() {
     [[ "$theme" == WhiteSur-light || "$theme" == WhiteSur-dark ]] && [[ "$theme" != "WhiteSur-$suffix" ]]
 }
 
+# Kvantum potrafi bez końca pokazywać i chować paski przewijania, gdy lista ledwo mieści
+# się w oknie. Program wtedy pada, np. Dolphin przy pytaniu o usunięcie kilku plików.
+# Paski rysowane wewnątrz listy wyglądają prawie tak samo i nie mają tego błędu.
+scrollbar_themes() {
+    local file
+    [[ "$(current_style)" == whitesur ]] || return 0
+    for file in "$CONFIG_DIR"/Kvantum/WhiteSur-opaque/*.kvconfig; do
+        [[ -f "$file" ]] && grep -qx 'scrollbar_in_view=false' "$file" \
+            && ! grep -qx 'transient_scrollbar=true' "$file" && printf '%s\n' "$file"
+    done
+    return 0
+}
+crashing_lists() { [[ -n "$(scrollbar_themes)" ]]; }
+fix_scrollbars() {
+    local file
+    while read -r file; do
+        sed -i 's/^scrollbar_in_view=false$/scrollbar_in_view=true/' "$file" || true
+    done < <(scrollbar_themes)
+    if crashing_lists; then warn "nie udało się poprawić pasków przewijania, Dolphin może się zamykać przy usuwaniu plików"
+    else ok "Dolphin nie zamknie się przy usuwaniu kilku plików (po ponownym uruchomieniu Dolphina)"; fi
+}
+
 kvantum_installed() {
     [[ -n "$(find /usr/lib /usr/lib64 -path '*qt6/plugins/styles/libkvantum.so' 2>/dev/null | head -n 1)" ]]
 }
@@ -583,7 +606,8 @@ apply_style() {
             # Wariant "opaque": przezroczysty wymaga rozmycia KWin, które NextKDE wyłącza.
             kwriteconfig6 --file "$CONFIG_DIR/Kvantum/kvantum.kvconfig" --group General --key theme "WhiteSur-opaque$suffix" || return 1
             apply_colors "WhiteSur$suffix" || return 1
-            set_widget_style kvantum ;;
+            set_widget_style kvantum || return 1
+            if crashing_lists; then fix_scrollbars; fi ;;
     esac
 }
 
@@ -1671,7 +1695,7 @@ fix_gtk_module() {
     else ok "poprawiono wtyczkę GTK, przez którą nie uruchamiało się np. Spotify"; fi
 }
 
-known_issues() { unsafe_gtk_module || jumpy_scroll || double_minimize || slow_settings || mixed_style || mixed_icons || chinese_lock || double_password; }
+known_issues() { unsafe_gtk_module || crashing_lists || jumpy_scroll || double_minimize || slow_settings || mixed_style || mixed_icons || chinese_lock || double_password; }
 # fix_lock [fresh]: poprawki plików zwykłej blokady NextKDE
 fix_lock() {
     [[ "$(current_lock)" != off ]] || return 0
@@ -1684,6 +1708,7 @@ fix_known_issues() {
     try_fix slow_settings fix_settings "szybkość okna Ustawień" "${1:-}"
     try_fix unsafe_gtk_module fix_gtk_module "wtyczka GTK (Spotify)" "${1:-}"
     try_fix jumpy_scroll fix_scroll "przewijanie touchpadem" "${1:-}"
+    try_fix crashing_lists fix_scrollbars "paski przewijania (Dolphin)"   # to ustawienie motywu
     fix_lock
     # Ponowne ustawienie tego samego wyglądu dobiera wersję jasną albo ciemną.
     if [[ "$WANT_STYLE" == keep ]] && mixed_style; then WANT_STYLE=whitesur; fi

@@ -46,6 +46,8 @@ najnowszy `main`. Zmiany są potrzebne, gdy:
   wtedy `fix_gtk_module` jest zbędne;
 - listy w NextKDE przestaną wracać na początek przy przewijaniu touchpadem: wtedy
   `fix_scroll` jest zbędne;
+- Kvantum przestanie zapętlać paski przewijania (Dolphin zamykał się przy usuwaniu kilku
+  plików): wtedy `fix_scrollbars` jest zbędne;
 - ekran blokady NextKDE dostanie tłumaczenia albo poprawkę podwójnego hasła
   ([PR 541](https://github.com/NextKde/NextKde/pull/541)): wtedy zbędne są
   `translate_lock` i `fix_password`.
