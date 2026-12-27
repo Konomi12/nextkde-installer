@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NextKDE Installer
+Name[pl]=Instalator NextKDE
+Comment=Install or update NextKDE from the latest main
+Comment[pl]=Instaluje i aktualizuje NextKDE z najnowszego main
+Exec=nextkde-installer
+Icon=nextkde-installer
+Terminal=false
+Categories=System;

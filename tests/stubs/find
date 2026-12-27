@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+[[ "$*" == *libkvantum.so* ]] && { [[ -e /tmp/state/kvantum ]] && echo /usr/lib/qt6/plugins/styles/libkvantum.so; exit 0; }
+exec /usr/bin/find "$@"

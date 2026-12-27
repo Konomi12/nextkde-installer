@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+if [[ "$1" == -Q && ( "$2" == ninja || "$2" == cliphist ) && ! -e /tmp/state/pkgs-installed ]]; then exit 1; fi
+exec /usr/bin/pacman "$@"

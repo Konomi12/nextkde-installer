@@ -1,0 +1,9 @@
+#!/usr/bin/bash
+echo "sudo $*" >> /tmp/state/sudo.log
+while [[ "$1" == -A || "$1" == -n ]]; do shift; done
+[[ "$1" == -v ]] && exit 0
+if [[ "$1" == pacman ]]; then
+  if [[ "$*" == *kvantum* ]]; then [[ -e /tmp/state/no-kvantum ]] && exit 1; touch /tmp/state/kvantum; fi
+  touch /tmp/state/pkgs-installed; exit 0; fi
+[[ "$1" == xargs ]] && cat >/dev/null
+exit 0

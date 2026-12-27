@@ -1,0 +1,4 @@
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+# -I: ignoruje zmienne i pakiety Pythona z systemu; -B: katalog jest tylko do odczytu
+exec "$HERE/python/bin/python3" -I -B "$HERE/app.py" "$@"
