@@ -29,6 +29,20 @@ for style in none genie; do
 done
 kwriteconfig6 --file kwinrc --group "$anim" --key HideAnimationSelection scale
 
+# Ciemny motyw bez "dark" w nazwie musi dać ciemny WhiteSur
+kv() { get "$HOME/.config/Kvantum/kvantum.kvconfig" General theme; }
+sed 's/^\(Name\|ColorScheme\)=.*/\1=Hallownest/' /usr/share/color-schemes/BreezeDark.colors > "$HOME/.local/share/color-schemes/Hallownest.colors"
+plasma-apply-colorscheme Hallownest >/dev/null 2>&1
+is "ciemny motyw o dowolnej nazwie jest ustawiony" "$(get kdeglobals General ColorScheme)" Hallownest
+is "wykrywa jasny WhiteSur w ciemnym motywie" "$(state)" jitter
+run --appearance-only
+is "naprawia styl" "$(kv)" WhiteSur-opaqueDark
+is "naprawia kolory" "$(get kdeglobals General ColorScheme)" WhiteSurDark
+is "naprawia ikony" "$(get kdeglobals Icons Theme)" WhiteSur-dark
+is "nic więcej do naprawy" "$(state)" current
+plasma-apply-colorscheme BreezeLight >/dev/null 2>&1   # przełącznik jasny/ciemny w NextKDE
+run --appearance-only; is "po przełączeniu na jasny" "$(kv) $(get kdeglobals Icons Theme)" "WhiteSur-opaque WhiteSur-light"
+
 run --appearance-only --style breeze --icons breeze --lockscreen on; is "zmiana wyglądu: kod wyjścia" $? 0
 is "styl Breeze" "$(get kdeglobals KDE widgetStyle)" Breeze
 [[ -d "$HOME/.local/share/plasma/shells/org.kos.desktop/contents/lockscreen" ]]; is "ekran blokady włączony" $? 0

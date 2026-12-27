@@ -355,6 +355,7 @@ print_state() {
     else state=outdated; ok "jest nowsza wersja: ${installed:0:7} -> ${latest:0:7}"
     fi
     if [[ "$state" != none ]] && double_minimize; then warn "okna mogą drgać przy minimalizacji (działają dwie animacje naraz)"; fi
+    if mixed_style || mixed_icons; then warn "jasna i ciemna wersja WhiteSur są pomieszane"; fi
     if slow_settings; then warn "okno Ustawień NextKDE może lagować przy zmianie rozmiaru"; fi
     ok "wygląd: styl $(current_style), ikony $(current_icons), ekran blokady NextKDE $(current_lock)"
     if [[ -n "$GUI_ASK" ]]; then
@@ -429,10 +430,43 @@ current_lock() {
     if [[ -d "$DATA_DIR/plasma/shells/org.kos.desktop/contents/lockscreen" ]]; then echo on; else echo off; fi
 }
 
+# Ciemny motyw poznajemy po kolorze tła okien. Nazwa nie wystarcza: "Hallownest"
+# jest ciemny, a nie ma w nazwie "dark".
 is_dark() {
-    local scheme
+    local scheme rgb='' file r g b
     scheme=$(read_kde kdeglobals General ColorScheme)
-    [[ "${scheme,,}" == *dark* ]]
+    rgb=$(read_kde kdeglobals Colors:Window BackgroundNormal)
+    if [[ -z "$rgb" && -n "$scheme" ]]; then
+        for file in "$DATA_DIR/color-schemes/$scheme.colors" "/usr/share/color-schemes/$scheme.colors"; do
+            if [[ -f "$file" ]]; then rgb=$(read_kde "$file" Colors:Window BackgroundNormal); break; fi
+        done
+    fi
+    if [[ "$rgb" =~ ^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$ ]]; then
+        rgb="$((16#${BASH_REMATCH[1]})),$((16#${BASH_REMATCH[2]})),$((16#${BASH_REMATCH[3]}))"
+    fi
+    if [[ "$rgb" =~ ^[0-9]+,[0-9]+,[0-9]+ ]]; then
+        IFS=, read -r r g b _ <<<"$rgb"
+        (( r * 299 + g * 587 + b * 114 < 128000 ))
+    else
+        [[ "${scheme,,}" == *dark* ]]
+    fi
+}
+
+# Styl albo ikony WhiteSur w jasnej wersji przy ciemnych kolorach, lub odwrotnie.
+# Zdarza się też po przełączeniu trybu jasny/ciemny w NextKDE.
+mixed_style() {
+    [[ "$(current_style)" == whitesur ]] || return 1
+    local suffix='' theme
+    if is_dark; then suffix=Dark; fi
+    theme=$(read_kde "$CONFIG_DIR/Kvantum/kvantum.kvconfig" General theme)
+    [[ "$theme" == WhiteSur-opaque* && "$theme" != "WhiteSur-opaque$suffix" ]]
+}
+
+mixed_icons() {
+    local suffix=light theme
+    if is_dark; then suffix=dark; fi
+    theme=$(read_kde kdeglobals Icons Theme)
+    [[ "$theme" == WhiteSur-light || "$theme" == WhiteSur-dark ]] && [[ "$theme" != "WhiteSur-$suffix" ]]
 }
 
 kvantum_installed() {
@@ -632,8 +666,14 @@ WRAPPER
     fi
 }
 
-known_issues() { double_minimize || slow_settings; }
-fix_known_issues() { fix_minimize; fix_settings; }
+known_issues() { double_minimize || slow_settings || mixed_style || mixed_icons; }
+fix_known_issues() {
+    fix_minimize
+    fix_settings
+    # Ponowne ustawienie tego samego wyglądu dobiera wersję jasną albo ciemną.
+    if [[ "$WANT_STYLE" == keep ]] && mixed_style; then WANT_STYLE=whitesur; fi
+    if [[ "$WANT_ICONS" == keep ]] && mixed_icons; then WANT_ICONS=whitesur; fi
+}
 
 start_desktop() {
     if (( ! DO_START )) || [[ -z "${WAYLAND_DISPLAY:-}" ]]; then return 0; fi

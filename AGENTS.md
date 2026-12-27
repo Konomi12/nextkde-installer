@@ -48,7 +48,12 @@ Jeśli wszystko przechodzi bez zmian, powiedz to i nie twórz pustego wydania.
   go po każdej instalacji. Nie ustawiaj tej zmiennej dla całego NextKDE ani w usłudze
   `kos-platform`: przeszłaby na wszystkie uruchamiane z niej programy.
 
-Obie usterki okno pokazuje jako stan `jitter` z przyciskiem „Napraw”.
+- `mixed_style`, `mixed_icons`: przełącznik jasny/ciemny w NextKDE zmienia tylko kolory na
+  Breeze, więc styl i ikony WhiteSur zostają w złej wersji. Czy motyw jest ciemny, sprawdzaj
+  po kolorze tła (`is_dark`), nigdy po nazwie: motyw „Hallownest” był ciemny, a skrypt
+  ustawił na nim jasny WhiteSur.
+
+Te usterki okno pokazuje jako stan `jitter` z przyciskiem „Napraw”.
 
 ## Zasady
 

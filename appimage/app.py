@@ -37,7 +37,7 @@ STATES = {
     "outdated": ("Dostępna jest nowsza wersja", "Twoje ustawienia NextKDE zostaną zachowane.", "Zaktualizuj"),
     "rebuild": ("Efekty wymagają przebudowania", "KWin został zaktualizowany i wtyczki NextKDE do niego nie pasują.", "Napraw"),
     "current": ("NextKDE jest aktualne", "Możesz tu zmienić wygląd.", "Zastosuj wygląd"),
-    "jitter": ("Znaleziono drobną usterkę", "Animacja minimalizacji albo okno Ustawień NextKDE mogą działać niepłynnie.", "Napraw"),
+    "jitter": ("Znaleziono drobną usterkę", "Wygląd albo animacje nie są w pełni poprawnie ustawione. Szczegóły są w dzienniku.", "Napraw"),
     "unknown": ("NextKDE jest zainstalowane", "Nie udało się sprawdzić, czy jest nowsza wersja.", "Zaktualizuj"),
 }
 
