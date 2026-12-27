@@ -37,6 +37,21 @@ Jeśli wszystko przechodzi bez zmian, powiedz to i nie twórz pustego wydania.
 | `platform/src/windowanimation/NativeGenie.h` | `fix_minimize` | czy klucze w `kwinrc` są te same |
 | `~/.local/bin/kos-settings` | `fix_settings` | czy to nadal samodzielny program ELF w tym katalogu |
 
+## Jak działają poprawki
+
+Użytkownik uruchamia stary AppImage z nowym `main`, więc poprawka nie może niczego zepsuć,
+gdy NextKDE zmieni kod. Każda przechodzi przez `try_fix` i ma dwie funkcje:
+
+- sprawdzenie (np. `jumpy_scroll`): prawda tylko wtedy, gdy w pliku jest dokładnie ten błędny
+  kod i poprawka do niego pasuje. Kod poprawiony albo zmieniony przez NextKDE to nie usterka;
+- poprawka (np. `fix_scroll`): pracuje na kopii i podmienia pliki przez `replace_qml`, które
+  sprawdza składnię przez `qmllint`. Przy błędzie zostaje oryginał.
+
+Pominięte i nieudane poprawki trafiają do okna przez `@note`. Nową poprawkę dopisz do
+`known_issues`, `fix_known_issues`, `print_state` i do testów, razem z testem na zmieniony kod.
+To nie wykryje sytuacji, w której błędny fragment wygląda tak samo, a zmieniło się jego
+otoczenie, więc nadal sprawdzaj poprawki przy każdej aktualizacji.
+
 ## Obejścia błędów NextKDE
 
 - `fix_minimize`: po świeżej instalacji działają naraz animacje minimalizacji z KDE
@@ -53,7 +68,47 @@ Jeśli wszystko przechodzi bez zmian, powiedz to i nie twórz pustego wydania.
   po kolorze tła (`is_dark`), nigdy po nazwie: motyw „Hallownest” był ciemny, a skrypt
   ustawił na nim jasny WhiteSur.
 
+- `translate_lock`: ekran blokady NextKDE ma teksty po chińsku na stałe w QML (data w
+  `zh_CN`, `qsTr` bez plików tłumaczeń). Skrypt podmienia je we wgranej kopii według tabeli
+  `LOCK_TEXTS`: po polsku na polskim systemie, po angielsku na innych. Gdy test zgłosi
+  „chińskie resztki”, dopisz nowe teksty do tabeli. Usuń to, gdy NextKDE doda tłumaczenia.
+
+- `fix_password`: od Plasmy 6.8 `respond()` wysłane przed pytaniem PAM przepada, więc blokada
+  NextKDE wymagała hasła dwa razy (zgłoszenie 521). Skrypt nakłada na wgraną kopię poprawkę
+  z PR 541 (commit d14754a5), a gdy w plikach jest już `pendingSecret`, pomija ją. Usuń ją po
+  włączeniu PR do `main`. Jeśli przestanie się nakładać, przeczytaj nową wersję PR i ją
+  podmień. Nie pobieraj jej automatycznie, bo ten kod obsługuje hasło. Testy nie sprawdzają
+  samego odblokowania.
+
+- `fix_gtk_module`: wtyczka `shared/gtk/module/module.c` dodaje haczyki
+  (`g_signal_add_emission_hook`), ale pozwala się wyładować, więc Spotify padał przy pierwszym
+  oknie (SIGSEGV w `gtk_widget_show`). Skrypt buduje ją ponownie z `-z nodelete` po każdej
+  instalacji. Usuń to, gdy NextKDE zablokuje wyładowanie (np. `g_module_make_resident`).
+  Nie usuwaj zamiast tego wtyczki z ustawień GTK, bo zniknęłyby przyciski okien NextKDE.
+
+- `fix_scroll`: `KosKineticScroll.qml` oddaje Qt gest z touchpada, gdy lista jest na końcu.
+  `Flickable` nie dostał wcześniej `ScrollBegin` (plik go pochłania), więc liczy pozycję od zera
+  i lista skacze na początek. Poprawka zatrzymuje taki gest. Plik jest wgrany w trzech
+  miejscach. Usuń ją, gdy `_onWheel` przestanie zwracać `false` na końcu listy. Do odtworzenia
+  potrzebne są zdarzenia `QWheelEvent` z `Qt::MouseEventSynthesizedBySystem` i fazami.
+
 Te usterki okno pokazuje jako stan `jitter` z przyciskiem „Napraw”.
+
+## Motywy blokady z qylock
+
+Lista `QYLOCK_THEMES` to wszystkie 44 ekrany z https://github.com/Darkkal44/qylock w commicie
+`QYLOCK_REV`. Motywy są napisane dla SDDM. `qylock_screen` to nasz `LockScreen.qml`: podaje im
+`sddm`, `config`, `userModel`, `sessionModel` i `keyboard`, a hasło oddaje funkcji `submit`
+z `QylockAuthentication.qml`. To nasza kopia `WakeAuthentication.qml` z NextKDE (z PR 541), żeby
+zmiana w `main` nie zablokowała komuś odblokowania komputera. Gdy motyw się nie wczyta, pokazuje `NextKdeLockScreen.qml`.
+
+- Ten kod widzi hasło. Zmiana `QYLOCK_REV` wymaga przeczytania różnic we wszystkich `*.qml`:
+  żadnej sieci, uruchamiania poleceń ani zapisu hasła.
+- Po zmianie motywów, `qylock_screen` albo `qylock_authentication` sprawdź
+  prawdziwe odblokowanie: `kscreenlocker_greet --testing` w `kwin_wayland --virtual`,
+  z podstawionym `/usr/lib/pam.d/kde` i hasłem testowym. `tests/run.sh` tego nie robi.
+- `qylock/hollowknight.mp4` to lżejsza wersja filmu, `qylock/previews` to podglądy do okna.
+- Czcionek z gier, których autor nie dołącza (np. Minecraft, NieR), też nie dołączaj.
 
 ## Zasady
 

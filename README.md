@@ -2,7 +2,8 @@
 
 Instaluje i aktualizuje [NextKDE](https://github.com/NextKde/NextKde) z najnowszego `main`,
 a przy okazji pozwala wybrać wygląd: styl aplikacji (WhiteSur, Breeze), ikony
-(WhiteSur, Papirus, Breeze) i ekran blokady NextKDE.
+(WhiteSur, Papirus, Breeze) i ekran blokady: zwykły, z NextKDE albo jeden z 44
+pełnoekranowych motywów [qylock](https://github.com/Darkkal44/qylock).
 
 ## Użycie
 
@@ -19,6 +20,8 @@ tylko CachyOS (Arch); wymagania sprawdza `--check`.
 ## Pliki
 
 - `nextkde-install.sh`: cała logika, działa samodzielnie
+- `qylock/`: podglądy motywów blokady i lżejszy film Hollow Knight (GPL-3.0, Darkkal44);
+  same motywy są pobierane po wybraniu
 - `appimage/app.py`: okno (PySide6), które uruchamia ten skrypt
 - `appimage/build.sh`: budowanie AppImage, `appimage/deps.py`: pobieranie narzędzi
 - `tests/run.sh`: testy w piaskownicy, które nie dotykają pulpitu
@@ -38,7 +41,18 @@ najnowszy `main`. Zmiany są potrzebne, gdy:
   nowej wersji, bo `install.sh` ikon jest uruchamiany;
 - NextKDE sam zacznie wyłączać efekt `squash` po instalacji: wtedy `fix_minimize` jest zbędne;
 - okno Ustawień NextKDE przestanie lagować przy zmianie rozmiaru bez `QSG_NO_VSYNC`:
-  wtedy `fix_settings` jest zbędne.
+  wtedy `fix_settings` jest zbędne;
+- wtyczka GTK w NextKDE przestanie wyładowywać się z pamięci (psuła m.in. Spotify):
+  wtedy `fix_gtk_module` jest zbędne;
+- listy w NextKDE przestaną wracać na początek przy przewijaniu touchpadem: wtedy
+  `fix_scroll` jest zbędne;
+- ekran blokady NextKDE dostanie tłumaczenia albo poprawkę podwójnego hasła
+  ([PR 541](https://github.com/NextKde/NextKde/pull/541)): wtedy zbędne są
+  `translate_lock` i `fix_password`.
+
+Starszy AppImage też radzi sobie z takimi zmianami: przed każdą poprawką sprawdza, czy błąd
+nadal jest w pobranym kodzie. Jeśli nie, pomija ją, zostawia oryginalne pliki i pisze o tym
+w oknie.
 
 Po zmianie zbuduj nowy plik i uruchom testy:
 
@@ -52,5 +66,7 @@ tests/run.sh
 
 ## Źródła
 
-Logo pochodzi z NextKDE (GPL-3.0). WhiteSur (GPL-3.0, vinceliuice) jest pobierany dopiero
+Logo pochodzi z NextKDE (GPL-3.0). Poprawka hasła w `password_patch`
+i obsługa hasła w `qylock_authentication` pochodzą
+z PR 541 w NextKDE (GPL-2.0-or-later). WhiteSur (GPL-3.0, vinceliuice) jest pobierany dopiero
 podczas instalacji i nie jest częścią tego repozytorium.

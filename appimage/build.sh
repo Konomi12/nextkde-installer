@@ -25,13 +25,13 @@ cp -a "$src"/PySide6/libpyside6.abi3.so* "$site/PySide6/"
 for lib in Core Gui Widgets DBus XcbQpa WaylandClient OpenGL; do cp -a "$src/PySide6/Qt/lib/libQt6$lib.so.6" "$site/PySide6/Qt/lib/"; done
 cp -a "$src"/PySide6/Qt/lib/libicu*.so* "$site/PySide6/Qt/lib/"
 for plugin in platforms/libqwayland platforms/libqxcb platforms/libqoffscreen platformthemes/libqxdgdesktopportal \
-        wayland-shell-integration/libxdg-shell platforminputcontexts/libcomposeplatforminputcontextplugin; do
+        wayland-shell-integration/libxdg-shell platforminputcontexts/libcomposeplatforminputcontextplugin imageformats/libqjpeg; do
     mkdir -p "$site/PySide6/Qt/plugins/${plugin%/*}"
     cp -a "$src/PySide6/Qt/plugins/$plugin"*.so "$site/PySide6/Qt/plugins/${plugin%/*}/"
 done
 find . -name '__pycache__' -prune -exec rm -rf {} + ; find . -name '*.pyi' -delete
 "$app/python/bin/python3" -I -m compileall -q --invalidation-mode unchecked-hash lib >/dev/null || true
-cp -a "$here"/{app.py,AppRun,bin,logo.png,logo-dark.png,arrow.png,check.png,nextkde-installer.desktop} "$app/"
-cp "$here/../nextkde-install.sh" "$app/"
+cp -a "$here"/{app.py,AppRun,bin,logo.png,logo-dark.png,arrow.png,nextkde-installer.desktop} "$app/"
+cp "$here/../nextkde-install.sh" "$app/"; cp -r "$here/../qylock" "$app/"
 cp "$here/logo.png" "$app/nextkde-installer.png"; ln -sf nextkde-installer.png "$app/.DirIcon"
 ARCH=x86_64 "$work/dl/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$work/dl/runtime" "$app" "$out"

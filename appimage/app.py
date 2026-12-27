@@ -23,12 +23,12 @@ for name in ("QT_PLUGIN_PATH", "QT_STYLE_OVERRIDE", "QT_QPA_PLATFORMTHEME", "QML
 
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "nextkde-install"
 STEPS = ("Sprawdzam komputer", "Pobieram najnowszy main", "Pakiety", "Kompiluję",
-         "Instaluję", "Zmieniam wygląd", "Uruchamiam NextKDE")
+         "Instaluję", "Zmieniam wygląd", "Pobieram motyw", "Uruchamiam NextKDE")
 CANCELLABLE = ("Sprawdzam komputer", "Pobieram najnowszy main", "Kompiluję")
 ANSI = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|\][^\x07]*\x07|[()][A-Z0-9])")
 
@@ -42,6 +42,7 @@ STATES = {
 }
 
 STYLES = (("whitesur", "WhiteSur (jak macOS)"), ("breeze", "Breeze (domyślny KDE)"))
+LOCKS = (("off", "Zwykły (Plasma)"), ("on", "NextKDE"))
 ICONS = (("whitesur", "WhiteSur (jak macOS)"), ("papirus", "Papirus"), ("breeze", "Breeze (domyślne KDE)"))
 
 
@@ -82,10 +83,6 @@ def stylesheet():
         QComboBox::down-arrow {{ image: url({(HERE / "arrow.png").as_posix()}); width: 10px; height: 6px; }}
         QComboBox QAbstractItemView {{ background: {card}; border: 1px solid {line}; outline: none;
                                        selection-background-color: #3d6bf5; selection-color: white; }}
-        QCheckBox {{ spacing: 9px; }}
-        QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {dim}; border-radius: 5px; background: {card}; }}
-        QCheckBox::indicator:checked {{ background: #3d6bf5; border-color: #3d6bf5; image: url({(HERE / "check.png").as_posix()}); }}
-        QCheckBox::indicator:focus {{ border: 1px solid #4f7cff; }}
         QLineEdit {{ background: {card}; border: 1px solid {line}; border-radius: 10px; padding: 9px 12px; }}
         QLineEdit:focus {{ border: 1px solid #4f7cff; }}
     """
@@ -153,24 +150,22 @@ class Window(QWidget):
         self.text = label("", "dim")
         self.bar = QProgressBar(textVisible=False, maximum=1000)
         self.style_box, self.icons_box = QComboBox(), QComboBox()
-        self.lock_box = QCheckBox("Ekran blokady NextKDE")
-        self.lock_note = label("Znany błąd NextKDE: czasem trzeba wpisać hasło dwa razy.", "dim", center=False)
-        self.lock_note.hide()
-        self.lock_box.toggled.connect(self.on_choice)
+        self.lock_box, self.locks = QComboBox(), []
+        self.preview = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self.preview.hide()
         self.options = QWidget()
         grid = QGridLayout(self.options)
         grid.setContentsMargins(0, 4, 0, 4)
         grid.setColumnStretch(1, 1)
         grid.setHorizontalSpacing(16)
-        for row, (text, combo) in enumerate((("Styl aplikacji", self.style_box), ("Ikony", self.icons_box))):
+        for row, (text, combo) in enumerate((("Styl aplikacji", self.style_box), ("Ikony", self.icons_box), ("Ekran blokady", self.lock_box))):
             name = label(text, center=False)
             name.setBuddy(combo)
             combo.setAccessibleName(text)
             combo.currentIndexChanged.connect(self.on_choice)
             grid.addWidget(name, row, 0)
             grid.addWidget(combo, row, 1)
-        grid.addWidget(self.lock_box, 2, 0, 1, 2)
-        grid.addWidget(self.lock_note, 3, 0, 1, 2)
+        grid.addWidget(self.preview, 3, 0, 1, 2)
         self.current = {"style": "", "icons": "", "lock": ""}
         self.main_button = button("Zainstaluj", "primary", self.on_main)
         self.cancel_button = button("Anuluj", action=self.cancel)
@@ -269,6 +264,10 @@ class Window(QWidget):
         line = ANSI.sub("", raw).rstrip("\r").split("\r")[-1]
         if line.startswith("@state "):
             self.state = line.split()[1]
+            self.locks = []
+            return
+        if line.startswith("@option "):
+            self.locks.append(tuple(line.split(" ", 2)[1:]))
             return
         if line.startswith(("@style ", "@icons ", "@lock ")):
             key, value = line[1:].split()
@@ -339,31 +338,40 @@ class Window(QWidget):
     def fill_options(self):
         """Pokazuje obecny wygląd; przy pierwszej instalacji proponuje WhiteSur."""
         fresh = self.state == "none"
-        for combo, items, now in ((self.style_box, STYLES, self.current["style"]), (self.icons_box, ICONS, self.current["icons"])):
+        for combo, items, now in ((self.style_box, STYLES, self.current["style"]), (self.icons_box, ICONS, self.current["icons"]),
+                                  (self.lock_box, [*LOCKS, *self.locks], self.current["lock"])):
             combo.blockSignals(True)
             combo.clear()
             if now not in dict(items):
                 combo.addItem("Zostaw obecny", "keep")
             for key, text in items:
                 combo.addItem(text, key)
-            combo.setCurrentIndex(max(0, combo.findData("whitesur" if fresh else now)))
+            combo.setCurrentIndex(max(0, combo.findData(("hollowknight" if combo is self.lock_box else "whitesur") if fresh else now)))
             combo.blockSignals(False)
-        self.lock_box.blockSignals(True)
-        self.lock_box.setChecked(self.current["lock"] == "on")
-        self.lock_box.blockSignals(False)
+        self.show_preview()
+
+    def show_preview(self):
+        """Podgląd motywu blokady; pliki są w AppImage w qylock/previews."""
+        picture = QPixmap(str(HERE / "qylock/previews" / f"{self.lock_box.currentData()}.jpg"))
+        self.preview.setVisible(not picture.isNull())
+        if not picture.isNull():
+            ratio = self.devicePixelRatioF()
+            picture = picture.scaledToWidth(int(256 * ratio), Qt.TransformationMode.SmoothTransformation)
+            picture.setDevicePixelRatio(ratio)
+            self.preview.setPixmap(picture)
 
     def choices(self):
         """Argumenty skryptu tylko dla tego, co różni się od obecnego stanu."""
         args = []
         for option, now, value in (("--style", self.current["style"], self.style_box.currentData()),
                                    ("--icons", self.current["icons"], self.icons_box.currentData()),
-                                   ("--lockscreen", self.current["lock"], "on" if self.lock_box.isChecked() else "off")):
+                                   ("--lockscreen", self.current["lock"], self.lock_box.currentData())):
             if value and value not in ("keep", now):
                 args += [option, value]
         return args
 
     def on_choice(self, *_):
-        self.lock_note.setVisible(self.lock_box.isChecked())
+        self.show_preview()
         if self.process is None and self.mode == "check":
             changed = self.choices() != []
             self.main_button.setEnabled(self.state != "current" or changed)

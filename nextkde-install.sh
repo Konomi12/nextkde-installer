@@ -14,6 +14,7 @@ set -euo pipefail
 
 REPO_URL="https://github.com/NextKde/NextKde.git"
 SRC_DIR="${NEXTKDE_DIR:-$HOME/NextKde}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
 MIN_KWIN="6.6"
 MIN_QUICKSHELL="0.3"
 
@@ -36,8 +37,10 @@ DO_UNINSTALL=0
 APPEARANCE_ONLY=0
 WANT_STYLE=""     # whitesur | breeze | keep
 WANT_ICONS=""     # whitesur | papirus | breeze | keep
-WANT_LOCK=""      # on | off | keep
+WANT_LOCK=""      # on | off | keep | nazwa z QYLOCK_THEMES
 FAILED=()
+SKIPPED=()         # poprawki pominięte, bo NextKDE ma już inny kod
+BROKEN=()          # poprawki, które powinny wejść, ale się nie udały
 FAMILY=""
 SUDO_KEEPALIVE_PID=""
 
@@ -74,9 +77,11 @@ Bez opcji: instaluje NextKDE z najnowszego main albo aktualizuje istniejącą in
   --force       zbuduj i zainstaluj ponownie, nawet gdy wersja jest aktualna
   --style S     styl aplikacji KDE (Dolphin itd.): whitesur, breeze, keep
   --icons S     ikony: whitesur (jak w macOS), papirus, breeze, keep
-  --lockscreen S  ekran blokady NextKDE: on, off, keep
-                Przy pierwszej instalacji domyślnie whitesur + whitesur, bez ekranu
-                blokady; przy aktualizacji wygląd zostaje bez zmian.
+  --lockscreen S  ekran blokady: off (zwykły z Plasmy), on (NextKDE), keep
+                albo pełnoekranowy motyw z qylock:
+$(qylock_names | fold -s -w 62 | sed 's/^/                /')
+                Przy pierwszej instalacji domyślnie whitesur + whitesur + hollowknight;
+                przy aktualizacji wygląd zostaje bez zmian.
   --appearance-only  zmień tylko wygląd, bez pobierania i kompilacji NextKDE
   --no-start    nie uruchamiaj NextKDE od razu, zadziała po zalogowaniu
   --uninstall   odinstaluj NextKDE i przywróć zwykły pulpit Plasmy
@@ -356,10 +361,16 @@ print_state() {
     fi
     if [[ "$state" != none ]] && double_minimize; then warn "okna mogą drgać przy minimalizacji (działają dwie animacje naraz)"; fi
     if mixed_style || mixed_icons; then warn "jasna i ciemna wersja WhiteSur są pomieszane"; fi
+    if chinese_lock; then warn "ekran blokady NextKDE jest po chińsku"; fi
+    if double_password; then warn "ekran blokady NextKDE może wymagać hasła dwa razy"; fi
+    if unsafe_gtk_module; then warn "niektóre programy GTK, np. Spotify, mogą się nie uruchamiać"; fi
+    if jumpy_scroll; then warn "lista aplikacji może wracać na początek przy przewijaniu touchpadem"; fi
     if slow_settings; then warn "okno Ustawień NextKDE może lagować przy zmianie rozmiaru"; fi
-    ok "wygląd: styl $(current_style), ikony $(current_icons), ekran blokady NextKDE $(current_lock)"
+    ok "wygląd: styl $(current_style), ikony $(current_icons), ekran blokady $(current_lock)"
     if [[ -n "$GUI_ASK" ]]; then
         printf '@state %s\n@style %s\n@icons %s\n@lock %s\n' "$state" "$(current_style)" "$(current_icons)" "$(current_lock)"
+        local id label size _
+        while IFS=';' read -r id label size _; do printf '@option %s %s, %s MB\n' "$id" "$label" "$size"; done <<<"$QYLOCK_THEMES"
     fi
 }
 
@@ -427,7 +438,11 @@ current_icons() {
 }
 
 current_lock() {
-    if [[ -d "$DATA_DIR/plasma/shells/org.kos.desktop/contents/lockscreen" ]]; then echo on; else echo off; fi
+    # off | on | nazwa motywu qylock
+    local dir="$DATA_DIR/plasma/shells/org.kos.desktop/contents/lockscreen"
+    if [[ ! -d "$dir" ]]; then echo off
+    elif [[ -s "$dir/.qylock" ]]; then cat "$dir/.qylock"
+    else echo on; fi
 }
 
 # Ciemny motyw poznajemy po kolorze tła okien. Nazwa nie wystarcza: "Hallownest"
@@ -563,10 +578,343 @@ apply_icons() {
 
 apply_lock() {
     case "$1" in
-        on)  "$SRC_DIR/tools/kosctl" install lockscreen >"$STATE_DIR/lockscreen.log" 2>&1 ;;
+        on)  "$SRC_DIR/tools/kosctl" install lockscreen >"$STATE_DIR/lockscreen.log" 2>&1 && fix_lock fresh ;;
         off) "$SRC_DIR/tools/kosctl" uninstall lockscreen >"$STATE_DIR/lockscreen.log" 2>&1 ;;
+        *)   apply_qylock "$1" ;;
     esac || return 1
+    if [[ "$1" == on || "$1" == off ]]; then forget_qylock; fi
     [[ "$(current_lock)" == "$1" ]]
+}
+
+# Ekran blokady NextKDE ma chińskie napisy wpisane na stałe: datę w "zh_CN" i teksty
+# bez plików tłumaczeń. Tłumaczymy wgraną kopię, nie źródła: na polskim systemie po
+# polsku, na innych po angielsku. Chiński system zostaje bez zmian.
+lock_language() {
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+        pl*) echo pl ;;
+        zh*) echo zh ;;
+        *) echo en ;;
+    esac
+}
+
+# chińskie ; angielskie ; polskie (dokładny fragment kodu)
+LOCK_TEXTS='Qt.locale("zh_CN");Qt.locale("en_US");Qt.locale("pl_PL")
+"dddd M月d日";"dddd, MMMM d";"dddd, d MMMM"
+qsTr("正在加载…");qsTr("Loading…");qsTr("Wczytywanie…")
+qsTr("播放失败");qsTr("Playback failed");qsTr("Błąd odtwarzania")
+qsTr("正在播放");qsTr("Now playing");qsTr("Odtwarzanie")
+qsTr("已停止");qsTr("Stopped");qsTr("Zatrzymano")
+qsTr("已暂停");qsTr("Paused");qsTr("Wstrzymano")
+qsTr("密码错误");qsTr("Wrong password");qsTr("Złe hasło")
+qsTr("输入密码");qsTr("Enter password");qsTr("Wpisz hasło")
+qsTr("已开启大写锁定");qsTr("Caps Lock is on");qsTr("Caps Lock jest włączony")
+qsTr("隐藏密码");qsTr("Hide password");qsTr("Ukryj hasło")
+qsTr("显示密码");qsTr("Show password");qsTr("Pokaż hasło")
+["一", "二", "三", "四", "五", "六", "日"];["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];["pn", "wt", "śr", "cz", "pt", "so", "nd"]
+"体感 ";"Feels like ";"Odczuwalna "
+"湿度 ";"Humidity ";"Wilgotność "
+qsTr("切换用户");qsTr("Switch user");qsTr("Zmień użytkownika")
+qsTr("睡眠");qsTr("Sleep");qsTr("Uśpij")
+qsTr("休眠");qsTr("Hibernate");qsTr("Hibernuj")
+qsTr("注销");qsTr("Log out");qsTr("Wyloguj")
+qsTr("重启");qsTr("Restart");qsTr("Uruchom ponownie")
+qsTr("关机");qsTr("Shut down");qsTr("Wyłącz")'
+
+chinese_lock() {
+    [[ "$(lock_language)" != zh && "$(current_lock)" != off ]] || return 1
+    grep -qsF 'Qt.locale("zh_CN")' "$DATA_DIR"/plasma/{shells,look-and-feel}/org.kos.desktop/contents/lockscreen/LockClock.qml
+}
+
+translate_lock() {
+    chinese_lock || return 0
+    local language zh en pl to root dir work rules=()
+    language=$(lock_language)
+    while IFS=';' read -r zh en pl; do
+        to=$en
+        if [[ "$language" == pl ]]; then to=$pl; fi
+        zh=$(sed 's/[][\\.*^$|]/\\&/g' <<<"$zh")
+        rules+=(-e "s|$zh|$to|g")
+    done <<<"$LOCK_TEXTS"
+    for root in shells look-and-feel; do
+        dir="$DATA_DIR/plasma/$root/org.kos.desktop/contents/lockscreen"
+        [[ -d "$dir" ]] && work=$(mktemp -d) || continue
+        cp "$dir"/*.qml "$work/" && sed -i "${rules[@]}" "$work"/*.qml && replace_qml "$work" "$dir" || true
+        rm -rf "$work"
+    done
+    if chinese_lock; then warn "nie udało się przetłumaczyć ekranu blokady"
+    elif [[ "$language" == pl ]]; then ok "przetłumaczono ekran blokady NextKDE na polski"
+    else ok "przetłumaczono ekran blokady NextKDE na angielski"; fi
+}
+
+# Od Plasmy 6.8 hasło wysłane, zanim system o nie poprosi, przepada, więc blokada NextKDE
+# wymagała wpisania go dwa razy. Poprawka pochodzi z NextKDE: PR 541, commit d14754a5
+# (GPL-2.0-or-later), jeszcze niewłączony do "main". Gdy będzie, ten krok sam się pominie.
+lock_dirs() {
+    local root
+    for root in shells look-and-feel; do
+        root="$DATA_DIR/plasma/$root/org.kos.desktop/contents/lockscreen"
+        if [[ -f "$root/WakeAuthentication.qml" && -f "$root/LockScreen.qml" ]]; then echo "$root"; fi
+    done
+}
+
+patched_lock() {
+    # patched_lock KATALOG KOPIA: tworzy poprawione pliki w KOPIA, oryginałów nie rusza
+    cp "$1"/{LockScreen,WakeAuthentication}.qml "$2/" 2>/dev/null \
+        && password_patch | GIT_CEILING_DIRECTORIES="$(dirname "$2")" git -C "$2" apply 2>/dev/null
+}
+double_password() {
+    [[ "$(current_lock)" != off ]] || return 1
+    local dir work found=1
+    while read -r dir; do
+        if grep -qF 'authenticator.respond(root.entry)' "$dir/LockScreen.qml" \
+            && ! grep -qF 'pendingSecret' "$dir/WakeAuthentication.qml"; then
+            work=$(mktemp -d) || continue
+            if patched_lock "$dir" "$work"; then found=0; fi
+            rm -rf "$work"
+        fi
+    done < <(lock_dirs)
+    return "$found"
+}
+
+fix_password() {
+    double_password || return 0
+    local dir work
+    while read -r dir; do
+        # Na kopii: albo wchodzi cała poprawka, albo blokada zostaje bez zmian.
+        work=$(mktemp -d) || continue
+        if patched_lock "$dir" "$work"; then replace_qml "$work" "$dir" || true; fi
+        rm -rf "$work"
+    done < <(lock_dirs)
+    if double_password; then warn "nie udało się poprawić podwójnego hasła w ekranie blokady"
+    else ok "ekran blokady przyjmuje hasło za pierwszym razem"; fi
+}
+
+password_patch() {
+    cat <<'KONIEC_POPRAWKI'
+--- a/LockScreen.qml
++++ b/LockScreen.qml
+@@ -106,10 +106,7 @@ Item {
+     Timer {
+         id: idleTimer
+         interval: 30000
+-        onTriggered: {
+-            root.entry = ""
+-            root.clearPassword()
+-        }
++        onTriggered: root.discard()
+     }
+ 
+     // PAM messages ("密码错误", hints) are status, not a permanent record.
+@@ -149,25 +146,23 @@ Item {
+         if (root.entry.length === 0)
+             return
+         wake()
+-        // Identifying the authenticators is what makes the answer below land
+-        // in a live PAM conversation. `startAuthenticating()` is idempotent
+-        // while one is already running (it returns early on the authenticating
+-        // state), and without it `respond()` posts the password into a
+-        // conversation that does not exist -- the call is forwarded
+-        // unconditionally, so a dead session swallows the secret and the
+-        // screen simply never opens. The call in Component.onCompleted is not
+-        // enough on its own: the greeter holds a grace period after the lock
+-        // engages and refuses to start authenticating during it, which lands
+-        // exactly on a theme that only ever asks once at load.
+-        authenticator.startAuthenticating()
+-        authenticator.respond(root.entry)
++        // Never straight to `authenticator.respond()`: it is forwarded
++        // unconditionally, so a password sent before PAM asks for one is lost
++        // and the screen simply does not open. The request made at load does
++        // not guarantee a prompt either -- the greeter refuses it during the
++        // grace period after the lock engages, and Plasma 6.8 ignores it until
++        // its PAM worker is up. The controller starts the conversation if
++        // there is none and answers once the prompt is there.
++        wakeAuthentication.submit(root.entry)
+         root.entry = ""
+     }
+ 
+-    // Escape: drop what was typed and ask the greeter to forget a pending
+-    // secret. It does not unlock anything and does not blank the screen.
++    // Escape: drop what was typed or is still waiting for the prompt, and ask
++    // the greeter to forget a pending secret. It does not unlock anything and
++    // does not blank the screen.
+     function discard() {
+         root.entry = ""
++        wakeAuthentication.forget()
+         root.clearPassword()
+     }
+ 
+@@ -319,7 +314,7 @@ Item {
+         // After adopting it, not before: the package builds its own image once
+         // it knows how big it is.
+         root.syncWallpaperSource()
+-        authenticator.startAuthenticating()
++        wakeAuthentication.begin()
+         inputField.forceActiveFocus()
+     }
+ 
+--- a/WakeAuthentication.qml
++++ b/WakeAuthentication.qml
+@@ -8,6 +8,10 @@ import QtQuick
+ // User activity may arrive after the load-time start was refused, or after a
+ // noninteractive PAM conversation timed out while the password prompt stayed
+ // alive. Retry only in response to activity; never keep a camera polling.
++//
++// This also decides when a password may be sent. respond() is forwarded
++// whether or not PAM is waiting for an answer, and Plasma 6.8 drops one that
++// beats the prompt, so a submitted password is held here until the prompt.
+ Item {
+     id: root
+ 
+@@ -16,6 +20,74 @@ Item {
+     property bool unlocked: false
+     property var channels: []
+ 
++    // "none", "prompt" (PAM is waiting for an answer) or "answered" (PAM is
++    // checking one). `backend.state` cannot stand in for this: Plasma 6.8 sets
++    // it to Authenticating even when its worker process was not ready and
++    // nothing was started.
++    property string conversation: "none"
++    property string pendingSecret: ""
++
++    // Every monitor has its own view of the one authenticator, so the prompt
++    // may have been raised before this view existed.
++    function begin() {
++        if (backend.state === 1 && !backend.busy && (backend.promptForSecret || backend.prompt))
++            conversation = "prompt"
++        start()
++    }
++
++    // Returns how long PAM's failure delay still has to run, 0 if none. A
++    // running conversation is left alone: asked again at the prompt, Plasma
++    // 6.8.0 to 6.8.3 queue a second authentication behind the first.
++    function start() {
++        if (unlocked || blocked || conversation !== "none")
++            return 0
++        const now = Date.now()
++        let wait = 0
++        for (const state of channels)
++            wait = Math.max(wait, state.retryAfter - now)
++        if (wait > 0)
++            return wait
++        if (backend.state !== 1) {
++            for (const state of channels)
++                state.failed = false
++        }
++        backend.startAuthenticating()
++        return 0
++    }
++
++    function submit(secret) {
++        if (unlocked)
++            return
++        pendingSecret = secret
++        if (conversation === "prompt")
++            deliver()
++        else
++            start()
++    }
++
++    function deliver() {
++        if (conversation !== "prompt" || pendingSecret.length === 0)
++            return
++        const secret = pendingSecret
++        pendingSecret = ""
++        conversation = "answered"
++        backend.respond(secret)
++    }
++
++    function forget() {
++        pendingSecret = ""
++    }
++
++    function promptRaised(text) {
++        // Switching authenticators notifies too, with an empty text while idle.
++        if (backend.state !== 1 && text.length === 0)
++            return
++        conversation = "prompt"
++        // Not from inside the signal: Plasma 6.8 registers the call it wants
++        // answered only after its handlers have returned.
++        Qt.callLater(root.deliver)
++    }
++
+     function channelState(channel) {
+         for (const state of channels) {
+             if (state.channel === channel)
+@@ -38,19 +110,11 @@ Item {
+         if (unlocked || blocked)
+             return
+         const now = Date.now()
+-        let wait = 0
+         // PamAuthenticators::Authenticating is 1. Starting the whole group in
+         // that state is a no-op in Plasma 6.7, even if one channel has failed.
+-        if (backend.state !== 1) {
+-            for (const state of channels)
+-                wait = Math.max(wait, state.retryAfter - now)
+-            if (wait <= 0) {
+-                for (const state of channels)
+-                    state.failed = false
+-                backend.startAuthenticating()
+-                return
+-            }
+-        } else {
++        const groupRunning = backend.state === 1
++        let wait = start()
++        if (groupRunning) {
+             for (const state of channels) {
+                 const channel = state.channel
+                 if (!state.failed || !channel || channel.busy)
+@@ -78,12 +142,41 @@ Item {
+         onTriggered: root.authenticate()
+     }
+ 
++    // Neither the end of the grace period nor a ready worker is announced to
++    // the theme, so ask again -- but only while a password is waiting, which
++    // the lock screen's idle timer bounds.
++    Timer {
++        interval: 100
++        repeat: true
++        running: root.pendingSecret.length > 0 && root.conversation === "none"
++            && !root.blocked && !root.unlocked
++        onTriggered: root.start()
++    }
++
+     Connections {
+         target: root.backend
+ 
++        function onPromptChanged() {
++            root.promptRaised(root.backend.prompt)
++        }
++
++        function onPromptForSecretChanged() {
++            root.promptRaised(root.backend.promptForSecret)
++        }
++
++        function onStateChanged() {
++            if (root.backend.state !== 1)
++                root.conversation = "none"
++        }
++
+         function onFailed(kind, channel) {
+-            if (kind !== 0 && channel)
++            if (kind === 0) {
++                // One rejection must not spend a second attempt by itself.
++                root.conversation = "none"
++                root.forget()
++            } else if (channel) {
+                 root.channelState(channel).failed = true
++            }
+         }
+ 
+         function onLoginFailedDelayStarted(kind, channel, usecDelay) {
+@@ -92,6 +185,7 @@ Item {
+ 
+         function onSucceeded() {
+             root.unlocked = true
++            root.forget()
+             activityTimer.stop()
+             root.channels = []
+         }
+KONIEC_POPRAWKI
 }
 
 # change NAZWA FUNKCJA WARTOŚĆ: nieudany dodatek nie przerywa instalacji NextKDE
@@ -584,11 +932,88 @@ apply_appearance() {
 }
 
 finish_appearance() {
-    (( ${#FAILED[@]} )) || return 0
-    local names
-    names=$(printf '%s, ' "${FAILED[@]}"); names=${names%, }
-    if (( APPEARANCE_ONLY )); then die "Nie udało się zmienić: $names. Reszta wyglądu jest ustawiona."; fi
-    if [[ -n "$GUI_ASK" ]]; then printf '@note NextKDE jest wgrane, ale nie udało się zmienić: %s.\n' "$names"; fi
+    local names note=""
+    list() { local IFS=,; names="$*"; names=${names//,/, }; }
+    if (( ${#FAILED[@]} )); then
+        list "${FAILED[@]}"
+        if (( APPEARANCE_ONLY )); then die "Nie udało się zmienić: $names. Reszta wyglądu jest ustawiona."; fi
+        note="NextKDE jest wgrane, ale nie udało się zmienić: $names. "
+    fi
+    if (( ${#BROKEN[@]} )); then list "${BROKEN[@]}"; note+="Nie udało się nałożyć poprawek: $names. NextKDE działa bez nich. "; fi
+    if (( ${#SKIPPED[@]} )); then list "${SKIPPED[@]}"; note+="Pominięto poprawki, bo NextKDE ma tu już inny kod: $names. "; fi
+    if [[ -n "$GUI_ASK" && -n "$note" ]]; then printf '@note %s\n' "${note% }"; fi
+}
+
+# ── Bezpieczne nakładanie poprawek ───────────────────────────────────────────
+# NextKDE zmienia się codziennie, a poprawki powstały do konkretnych fragmentów kodu.
+# Każda ma więc funkcję, która sprawdza, czy błąd nadal tam jest i czy poprawka pasuje.
+# Jeśli nie, zostają oryginalne pliki. Zmiany powstają na kopii i trafiają na miejsce
+# dopiero po sprawdzeniu składni. Żadna poprawka nie może przerwać instalacji.
+
+# try_fix SPRAWDZENIE POPRAWKA OPIS [fresh]; "fresh" oznacza pliki prosto z NextKDE,
+# więc brak błędu znaczy wtedy, że NextKDE samo zmieniło ten kod.
+try_fix() {
+    if ! "$1"; then
+        if [[ "${4:-}" == fresh ]]; then
+            SKIPPED+=("$3"); ok "poprawka pominięta: $3 (NextKDE ma tu już inny kod)"
+        fi
+        return 0
+    fi
+    "$2" || true
+    if "$1"; then BROKEN+=("$3"); fi
+    return 0
+}
+
+qml_ok() {
+    local tool
+    for tool in /usr/lib/qt6/bin/qmllint /usr/lib64/qt6/bin/qmllint "$(command -v qmllint6 || true)"; do
+        if [[ -x "$tool" ]]; then "$tool" "$1" >/dev/null 2>&1; return; fi
+    done
+    return 0   # bez narzędzia zostaje samo dopasowanie do znanego kodu
+}
+
+# replace_qml KOPIA KATALOG: podmienia pliki tylko wtedy, gdy wszystkie są poprawne.
+replace_qml() {
+    local work="$1" dir="$2" file name
+    for file in "$work"/*.qml; do
+        # Gdy narzędzie nie rozumie nawet oryginału, jego wynik nic nie mówi.
+        qml_ok "$file" || ! qml_ok "$dir/${file##*/}" || return 1
+    done
+    for file in "$work"/*.qml; do
+        name=${file##*/}
+        cp "$file" "$dir/.$name.new" && mv -f "$dir/.$name.new" "$dir/$name" || { rm -f "$dir/.$name.new"; return 1; }
+    done
+}
+
+# ── Lista aplikacji wracająca na początek ────────────────────────────────────
+# Na touchpadzie przewijanie obsługuje KosKineticScroll, ale na końcu listy oddaje gest
+# do Qt. Qt nie widziało początku gestu, więc liczy pozycję od zera i lista skacze na
+# początek. Po poprawce gest z touchpada na końcu listy po prostu nic nie robi.
+# Z tego samego pliku korzystają menu, panele i Ustawienia NextKDE.
+scroll_files() {
+    local file
+    for file in "$CONFIG_DIR/quickshell/kos/Kos/Ui" "$CONFIG_DIR/quickshell/kos/shared/qml" "$DATA_DIR/shared/qml" "$PREFIX_DIR/share/shared/qml"; do
+        file="$file/foundation/KosKineticScroll.qml"
+        [[ -f "$file" && ! -L "$file" ]] || continue
+        # Tylko dokładnie ten fragment, do którego napisano poprawkę.
+        [[ "$(grep -cF 'const mode = realPixels || fineAngle ? "pixel" : "wheel";' "$file")" == 1 \
+            && "$(grep -cE 'const canScroll(Vertically|Sideways) = ' "$file")" == 2 \
+            && "$(grep -A1 -F 'if (!movesVertical && !movesHorizontal)' "$file" | tr -d ' \n')" \
+                == 'if(!movesVertical&&!movesHorizontal)returnfalse;' ]] || continue
+        printf '%s\n' "$file"
+    done | sort -u
+}
+jumpy_scroll() { [[ -n "$(scroll_files)" ]]; }
+fix_scroll() {
+    local file work
+    while read -r file; do
+        work=$(mktemp -d) || continue
+        sed '/if (!movesVertical && !movesHorizontal)/{n;s/return false;/return mode === "pixel" \&\& (canScrollVertically || canScrollSideways);/}' \
+            "$file" > "$work/${file##*/}" && replace_qml "$work" "${file%/*}" || true
+        rm -rf "$work"
+    done < <(scroll_files)
+    if jumpy_scroll; then warn "nie udało się poprawić przewijania listy aplikacji"
+    else ok "lista aplikacji nie wraca na początek przy przewijaniu touchpadem (po ponownym zalogowaniu)"; fi
 }
 
 # ── Drganie okien przy minimalizacji ─────────────────────────────────────────
@@ -644,20 +1069,21 @@ SETTINGS_BIN="$PREFIX_DIR/bin/kos-settings"
 
 slow_settings() {
     # Skrypt ma "#!", oryginalny program to ELF. Dowiązania (Nix) zostawiamy.
-    [[ -f "$SETTINGS_BIN" && ! -L "$SETTINGS_BIN" && "$(head -c 4 "$SETTINGS_BIN" | tail -c 3)" == ELF ]]
+    [[ -f "$SETTINGS_BIN" && ! -L "$SETTINGS_BIN" && "$(head -c 4 "$SETTINGS_BIN" | tail -c 3)" == ELF ]] || return 1
+    # Program, który sam zna tę zmienną, ma już własne rozwiązanie.
+    ! LC_ALL=C grep -qaF QSG_NO_VSYNC "$SETTINGS_BIN"
 }
 
 fix_settings() {
     slow_settings || return 0
     local wrapper="$SETTINGS_BIN.new"
-    cat > "$wrapper" <<'WRAPPER'
+    cat > "$wrapper" <<'WRAPPER' || { rm -f "$wrapper"; return 1; }
 #!/bin/sh
 # Dodane przez nextkde-install.sh: płynna zmiana rozmiaru okna Ustawień NextKDE.
 export QSG_NO_VSYNC="${QSG_NO_VSYNC-1}"
 exec "$(dirname "$(readlink -f "$0")")/kos-settings.bin" "$@"
 WRAPPER
-    chmod 755 "$wrapper"
-    if mv -f "$SETTINGS_BIN" "$SETTINGS_BIN.bin" && mv -f "$wrapper" "$SETTINGS_BIN"; then
+    if chmod 755 "$wrapper" && mv -f "$SETTINGS_BIN" "$SETTINGS_BIN.bin" && mv -f "$wrapper" "$SETTINGS_BIN"; then
         ok "przyspieszono zmianę rozmiaru okna Ustawień NextKDE (po ponownym zalogowaniu)"
     else
         [[ -e "$SETTINGS_BIN" ]] || mv -f "$SETTINGS_BIN.bin" "$SETTINGS_BIN"
@@ -666,10 +1092,558 @@ WRAPPER
     fi
 }
 
-known_issues() { double_minimize || slow_settings || mixed_style || mixed_icons; }
+# Pełnoekranowe motywy blokady z qylock (Darkkal44, GPL-3.0), z przypiętego commita.
+# Są napisane dla SDDM, więc qylock_screen podaje im to, czego oczekują, i przekazuje hasło
+# do PAM. Ten kod widzi hasło: przed zmianą QYLOCK_REV trzeba przeczytać różnice w *.qml.
+# Motyw jest pobierany dopiero po wybraniu. nazwa ; opis ; MB ; katalog w themes/
+QYLOCK_REV="4bf1400a0383695fb6d3e12b28c35f996a3db9a4"
+QYLOCK_DIR="$DATA_DIR/nextkde-install/qylock"
+QYLOCK_THEMES='hollowknight;Hollow Knight;41;pixel-hollowknight
+coffee;Kawiarnia;2;pixel-coffee
+cyberpunk;Cyberpunk;9;pixel-cyberpunk
+duskcity;Miasto o zmierzchu;3;pixel-dusk-city
+emerald;Pokémon Emerald;15;pixel-emerald
+munchlax;Munchlax;4;pixel-munchlax
+nightcity;Nocne miasto;12;pixel-night-city
+rainyroom;Deszczowy pokój;15;pixel-rainyroom
+sakura;Sakura;12;pixel-sakura
+skyscrapers;Wieżowce;22;pixel-skyscrapers
+waterfall;Wodospad;3;pixel-waterfall
+forest;Las;53;forest
+winter;Zima;18;winter
+sword;Miecz;44;sword
+dogsamurai;Pies samuraj;16;dog-samurai
+field;Pole;2;field
+girlcoffee;Dziewczyna z kawą;1;girl-coffee
+girlpillow;Dziewczyna z poduszką;1;girl-pillow
+manbicycle;Rowerzysta;5;man-bicycle
+umbrella;Kobieta z parasolem;3;women-umbrella
+genshin;Genshin Impact;52;Genshin
+starrail;Honkai: Star Rail;13;star-rail
+wuwa;Wuthering Waves;28;wuwa
+endfield;Endfield;21;enfield
+reverse1;Reverse: 1999 (1);21;R1999_1
+reverse2;Reverse: 1999 (2);6;R1999_2
+lastofus;The Last of Us;78;last-of-us
+nier;NieR: Automata;1;nier-automata
+ninesols;Nine Sols;2;ninesols
+ninjagaiden;Ninja Gaiden;1;ninja_gaiden
+bioshock;BioShock Infinite;2;bioshock-infinite
+skyrim;Skyrim;4;skyrim
+terraria;Terraria;1;terraria
+minecraft;Minecraft;1;minecraft
+papermario;Paper Mario;13;paper-mario
+osu;osu!;39;osu
+osumania;osu!mania;38;osumania
+clockneo;Zegar neo-orbital;2;clockwork/neo-orbital
+clockorbital;Zegar orbital;1;clockwork/orbital
+clocktape;Zegar taśmowy;1;clockwork/tape
+material;Material You, jasny;5;material-you
+materialdark;Material You, ciemny;5;material-you-dark
+nothing;Nothing;1;nothing
+windows7;Windows 7;1;windows_7'
+
+qylock_names() { cut -d';' -f1 <<<"$QYLOCK_THEMES" | paste -sd' '; }
+
+# Usuwa pobrane motywy oprócz podanego.
+forget_qylock() {
+    local dir
+    for dir in "$QYLOCK_DIR"/*; do
+        if [[ -d "$dir" && "${dir##*/}" != "${1:-}" ]]; then rm -rf "$dir"; fi
+    done
+}
+
+qylock_modules() {
+    local module dir found
+    for module in QtMultimedia Qt5Compat/GraphicalEffects Qt/labs/folderlistmodel; do
+        found=0
+        for dir in /usr/lib/qt6/qml /usr/lib64/qt6/qml /usr/lib/*/qt6/qml; do
+            if [[ -d "$dir/$module" ]]; then found=1; fi
+        done
+        (( found )) || return 1
+    done
+}
+
+fetch_qylock() {
+    local name="$1" path="$2" work theme
+    if [[ -f "$QYLOCK_DIR/$name/Main.qml" && "$(cat "$QYLOCK_DIR/$name/.rev" 2>/dev/null)" == "$QYLOCK_REV" ]]; then return 0; fi
+    mkdir -p "$QYLOCK_DIR"
+    work=$(mktemp -d "$QYLOCK_DIR/.pobieranie.XXXXXX") || return 1
+    # Git pobiera tylko pliki tego motywu i sam sprawdza ich sumy względem commita.
+    if git -C "$work" init -q \
+        && git -C "$work" remote add origin https://github.com/Darkkal44/qylock.git \
+        && git -C "$work" fetch -q --depth 1 --filter=blob:none origin "$QYLOCK_REV" \
+        && git -C "$work" sparse-checkout set --no-cone "/themes/$path/" /LICENSE \
+        && git -C "$work" -c advice.detachedHead=false checkout -q FETCH_HEAD \
+        && [[ -f "$work/themes/$path/Main.qml" ]]; then
+        theme="$work/themes/$path"
+        cp "$work/LICENSE" "$theme/"
+        rm -f "$theme"/preview.*
+        # Lżejsza wersja filmu (Full HD, 30 klatek zamiast 4K, 60) leży obok skryptu.
+        if [[ "$name" == hollowknight && -f "$SCRIPT_DIR/qylock/hollowknight.mp4" ]]; then
+            cp "$SCRIPT_DIR/qylock/hollowknight.mp4" "$theme/bg.mp4"
+        fi
+        # osu! i osu!mania domyślnie odblokowują ekran dopiero po wygranej w grę rytmiczną.
+        if [[ -f "$theme/theme.conf" ]]; then sed -i 's/^gameMode=game/gameMode=menu/' "$theme/theme.conf"; fi
+        # Moduł SddmComponents jest tylko tam, gdzie zainstalowano SDDM.
+        mkdir -p "$theme/SddmComponents"
+        printf 'TextConstants 2.0 TextConstants.qml\n' > "$theme/SddmComponents/qmldir"
+        printf 'import QtQuick\nQtObject {}\n' > "$theme/SddmComponents/TextConstants.qml"
+        find "$theme" -name '*.qml' -exec sed -i 's/^import SddmComponents 2\.0/import "SddmComponents"/' {} +
+        printf '%s\n' "$QYLOCK_REV" > "$theme/.rev"
+        rm -rf "${QYLOCK_DIR:?}/$name"
+        mv "$theme" "$QYLOCK_DIR/$name"
+    fi
+    rm -rf "$work"
+    [[ -f "$QYLOCK_DIR/$name/Main.qml" ]]
+}
+
+# theme.conf motywu jako lista pól JavaScript
+qylock_config() {
+    if [[ ! -f "$1/theme.conf" ]]; then return 0; fi
+    sed -n -e 's/\r$//' -e '/^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=/{' \
+        -e 's/\\/\\\\/g; s/"/\\"/g' \
+        -e 's/^[[:space:]]*\([A-Za-z0-9_]*\)[[:space:]]*=[[:space:]]*\(.*[^[:space:]]\)\{0,1\}[[:space:]]*$/"\1": "\2",/p' -e '}' "$1/theme.conf"
+}
+
+apply_qylock() {
+    local name="$1" id path="" dir config delay=100 _
+    while IFS=';' read -r id _ _ path; do [[ "$id" != "$name" ]] || break; done <<<"$QYLOCK_THEMES"
+    [[ "$id" == "$name" ]] || return 1
+    # Zwykła blokada NextKDE jest podstawą i zostaje, gdy z motywem coś pójdzie nie tak.
+    "$SRC_DIR/tools/kosctl" install lockscreen >"$STATE_DIR/lockscreen.log" 2>&1 || return 1
+    fix_lock fresh
+    if ! qylock_modules; then
+        case "$FAMILY" in
+            arch)   pkg_install qt6-multimedia qt6-multimedia-ffmpeg qt6-5compat ;;
+            fedora) pkg_install qt6-qtmultimedia qt6-qt5compat ;;
+            opensuse) pkg_install qt6-multimedia-imports qt6-qt5compat-imports ;;
+            debian) pkg_install qml6-module-qtmultimedia qml6-module-qt5compat-graphicaleffects \
+                        qml6-module-qt-labs-folderlistmodel qml6-module-qt-labs-settings ;;
+        esac || return 1
+        qylock_modules || return 1
+    fi
+    step "Pobieram motyw ekranu blokady"
+    fetch_qylock "$name" "$path" || return 1
+    config=$(qylock_config "$QYLOCK_DIR/$name")
+    # Tyle trwa animacja odblokowania w tych motywach.
+    case "$name" in bioshock) delay=900 ;; clock*|papermario) delay=500 ;; esac
+    while read -r dir; do
+        qylock_authentication > "$dir/QylockAuthentication.qml" || return 1
+        mv "$dir/LockScreen.qml" "$dir/NextKdeLockScreen.qml"
+        ln -sfn "$QYLOCK_DIR/$name" "$dir/qylock"
+        qylock_screen | CONFIG="$config" DELAY="$delay" awk '
+            { while ((i = index($0, "/*CONFIG*/"))) $0 = substr($0, 1, i - 1) ENVIRON["CONFIG"] substr($0, i + 10)
+              if ((i = index($0, "100/*DELAY*/"))) $0 = substr($0, 1, i - 1) ENVIRON["DELAY"] substr($0, i + 12)
+              print }' > "$dir/LockScreen.qml"
+        printf '%s\n' "$name" > "$dir/.qylock"
+    done < <(lock_dirs)
+    forget_qylock "$name"
+}
+
+# Obsługa hasła dla motywów qylock: WakeAuthentication.qml z NextKDE (commit 1c233da)
+# z poprawką z PR 541. Własna kopia, żeby zmiany w NextKDE nie zablokowały odblokowania.
+qylock_authentication() {
+    cat <<'KONIEC_HASLA'
+/*
+    SPDX-FileCopyrightText: 2026 KOS
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+
+import QtQuick
+
+// User activity may arrive after the load-time start was refused, or after a
+// noninteractive PAM conversation timed out while the password prompt stayed
+// alive. Retry only in response to activity; never keep a camera polling.
+//
+// This also decides when a password may be sent. respond() is forwarded
+// whether or not PAM is waiting for an answer, and Plasma 6.8 drops one that
+// beats the prompt, so a submitted password is held here until the prompt.
+Item {
+    id: root
+
+    required property var backend
+    property bool blocked: false
+    property bool unlocked: false
+    property var channels: []
+
+    // "none", "prompt" (PAM is waiting for an answer) or "answered" (PAM is
+    // checking one). `backend.state` cannot stand in for this: Plasma 6.8 sets
+    // it to Authenticating even when its worker process was not ready and
+    // nothing was started.
+    property string conversation: "none"
+    property string pendingSecret: ""
+
+    // Every monitor has its own view of the one authenticator, so the prompt
+    // may have been raised before this view existed.
+    function begin() {
+        if (backend.state === 1 && !backend.busy && (backend.promptForSecret || backend.prompt))
+            conversation = "prompt"
+        start()
+    }
+
+    // Returns how long PAM's failure delay still has to run, 0 if none. A
+    // running conversation is left alone: asked again at the prompt, Plasma
+    // 6.8.0 to 6.8.3 queue a second authentication behind the first.
+    function start() {
+        if (unlocked || blocked || conversation !== "none")
+            return 0
+        const now = Date.now()
+        let wait = 0
+        for (const state of channels)
+            wait = Math.max(wait, state.retryAfter - now)
+        if (wait > 0)
+            return wait
+        if (backend.state !== 1) {
+            for (const state of channels)
+                state.failed = false
+        }
+        backend.startAuthenticating()
+        return 0
+    }
+
+    function submit(secret) {
+        if (unlocked)
+            return
+        pendingSecret = secret
+        if (conversation === "prompt")
+            deliver()
+        else
+            start()
+    }
+
+    function deliver() {
+        if (conversation !== "prompt" || pendingSecret.length === 0)
+            return
+        const secret = pendingSecret
+        pendingSecret = ""
+        conversation = "answered"
+        backend.respond(secret)
+    }
+
+    function forget() {
+        pendingSecret = ""
+    }
+
+    function promptRaised(text) {
+        // Switching authenticators notifies too, with an empty text while idle.
+        if (backend.state !== 1 && text.length === 0)
+            return
+        conversation = "prompt"
+        // Not from inside the signal: Plasma 6.8 registers the call it wants
+        // answered only after its handlers have returned.
+        Qt.callLater(root.deliver)
+    }
+
+    function channelState(channel) {
+        for (const state of channels) {
+            if (state.channel === channel)
+                return state
+        }
+        const state = {channel: channel, failed: false, retryAfter: 0}
+        channels.push(state)
+        return state
+    }
+
+    function request() {
+        if (unlocked || blocked || activityTimer.running)
+            return
+        // Coalesce key/pointer events from one wake without consuming them.
+        activityTimer.interval = 50
+        activityTimer.start()
+    }
+
+    function authenticate() {
+        if (unlocked || blocked)
+            return
+        const now = Date.now()
+        // PamAuthenticators::Authenticating is 1. Starting the whole group in
+        // that state is a no-op in Plasma 6.7, even if one channel has failed.
+        const groupRunning = backend.state === 1
+        let wait = start()
+        if (groupRunning) {
+            for (const state of channels) {
+                const channel = state.channel
+                if (!state.failed || !channel || channel.busy)
+                    continue
+                const remaining = state.retryAfter - now
+                if (remaining > 0) {
+                    wait = wait > 0 ? Math.min(wait, remaining) : remaining
+                    continue
+                }
+                // Leave the password conversation and its pending secret alone.
+                state.failed = false
+                channel.tryUnlock()
+            }
+        }
+        if (wait > 0) {
+            // Complete this user-requested wake after PAM's own delay. A later
+            // failure only records state; it cannot schedule another attempt.
+            activityTimer.interval = Math.ceil(wait) + 1
+            activityTimer.start()
+        }
+    }
+
+    Timer {
+        id: activityTimer
+        onTriggered: root.authenticate()
+    }
+
+    // Neither the end of the grace period nor a ready worker is announced to
+    // the theme, so ask again -- but only while a password is waiting, which
+    // the lock screen's idle timer bounds.
+    Timer {
+        interval: 100
+        repeat: true
+        running: root.pendingSecret.length > 0 && root.conversation === "none"
+            && !root.blocked && !root.unlocked
+        onTriggered: root.start()
+    }
+
+    Connections {
+        target: root.backend
+
+        function onPromptChanged() {
+            root.promptRaised(root.backend.prompt)
+        }
+
+        function onPromptForSecretChanged() {
+            root.promptRaised(root.backend.promptForSecret)
+        }
+
+        function onStateChanged() {
+            if (root.backend.state !== 1)
+                root.conversation = "none"
+        }
+
+        function onFailed(kind, channel) {
+            if (kind === 0) {
+                // One rejection must not spend a second attempt by itself.
+                root.conversation = "none"
+                root.forget()
+            } else if (channel) {
+                root.channelState(channel).failed = true
+            }
+        }
+
+        function onLoginFailedDelayStarted(kind, channel, usecDelay) {
+            root.channelState(channel).retryAfter = Date.now() + Math.ceil(usecDelay / 1000)
+        }
+
+        function onSucceeded() {
+            root.unlocked = true
+            root.forget()
+            activityTimer.stop()
+            root.channels = []
+        }
+    }
+}
+KONIEC_HASLA
+}
+
+qylock_screen() {
+    cat <<'KONIEC_EKRANU'
+/*
+    Ekran blokady Plasmy, który pokazuje cały motyw z qylock (Darkkal44, GPL-3.0).
+
+    Motywy qylock są napisane dla SDDM. Ten plik podaje im te same obiekty (sddm, config,
+    userModel, sessionModel, keyboard), a hasło przekazuje do PAM przez QylockAuthentication. Gdy motyw się nie wczyta, pokazuje zwykły ekran blokady NextKDE.
+
+    SPDX-License-Identifier: GPL-3.0-or-later
+*/
+
+import QtQuick
+import org.kde.plasma.private.keyboardindicator as KeyboardIndicator
+import org.kde.plasma.private.sessions
+
+Item {
+    id: root
+
+    // Wymagane przez kscreenlocker_greet
+    property bool viewVisible: false
+    property string notification
+    signal clearPassword()
+    signal notificationRepeated()
+
+    readonly property string loginName: typeof kscreenlocker_userName === "string" ? kscreenlocker_userName : ""
+
+    // theme.conf motywu; wpisuje je nextkde-install.sh
+    property var config: ({/*CONFIG*/})
+    property int exitDelay: 100/*DELAY*/
+
+    property var keyboard: QtObject {
+        property bool capsLock: capsLockState.locked
+        property bool numLock: numLockState.locked
+    }
+
+    property var userModel: ListModel {
+        property string lastUser: root.loginName
+        property int lastIndex: 0
+        function rowCount() { return count }
+        function index(row, column) { return row }
+        function data(row, role) {
+            const user = get(row)
+            return !user ? "" : role === Qt.UserRole + 2 ? user.realName : user.name
+        }
+        Component.onCompleted: append({name: root.loginName, realName: root.loginName, icon: "", homeDir: ""})
+    }
+
+    property var sessionModel: ListModel {
+        property int lastIndex: 0
+        function rowCount() { return count }
+        function index(row, column) { return row }
+        function data(row, role) { return get(row) ? get(row).name : "" }
+        Component.onCompleted: append({name: "Plasma", file: "plasma.desktop"})
+    }
+
+    // Bez hostName: po tym motywy poznają, że nie działają w SDDM.
+    property var sddm: QtObject {
+        signal loginFailed()
+        signal loginSucceeded()
+        function login(user, password, session) {
+            if (password.length === 0)
+                return
+            idleTimer.restart()
+            authentication.submit(password)
+        }
+        function reboot() { sessions.requestReboot() }
+        function powerOff() { sessions.requestShutdown() }
+        function suspend() { sessions.suspend() }
+    }
+
+    KeyboardIndicator.KeyState { id: capsLockState; key: Qt.Key_CapsLock }
+    KeyboardIndicator.KeyState { id: numLockState; key: Qt.Key_NumLock }
+    SessionManagement { id: sessions }
+
+    QylockAuthentication {
+        id: authentication
+        backend: authenticator
+        blocked: retryTimer.running
+    }
+
+    // Po złym haśle system każe chwilę poczekać, zanim zapyta ponownie.
+    Timer {
+        id: retryTimer
+        interval: 3000
+        onTriggered: authentication.begin()
+    }
+
+    // Hasło, na które system nie zdążył zapytać, nie zostaje w pamięci.
+    Timer {
+        id: idleTimer
+        interval: 30000
+        onTriggered: authentication.forget()
+    }
+
+    Timer {
+        id: exitTimer
+        interval: root.exitDelay
+        onTriggered: Qt.quit()
+    }
+
+    Connections {
+        target: authenticator
+        enabled: !fallback.active
+
+        function onFailed(kind) {
+            // Inne rodzaje to czytnik linii papilarnych i karta.
+            if (kind !== 0)
+                return
+            retryTimer.restart()
+            root.sddm.loginFailed()
+        }
+
+        function onSucceeded() {
+            root.sddm.loginSucceeded()
+            exitTimer.start()
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+    }
+
+    Loader {
+        id: theme
+        anchors.fill: parent
+        focus: true
+        source: "qylock/Main.qml"
+        onLoaded: {
+            item.forceActiveFocus()
+            // Motyw zasłania całą tapetę, więc nie ma po co jej rysować.
+            if (typeof wallpaper !== "undefined" && wallpaper)
+                wallpaper.visible = false
+        }
+        onStatusChanged: if (status === Loader.Error) fallback.active = true
+    }
+
+    Loader {
+        id: fallback
+        anchors.fill: parent
+        active: false
+        focus: active
+        source: "NextKdeLockScreen.qml"
+        onLoaded: item.viewVisible = Qt.binding(() => root.viewVisible)
+        Connections {
+            target: fallback.item
+            ignoreUnknownSignals: true
+            function onClearPassword() { root.clearPassword() }
+        }
+    }
+
+    Component.onCompleted: if (!fallback.active) authentication.begin()
+}
+KONIEC_EKRANU
+}
+
+# Wtyczka okien NextKDE jest wczytywana do każdego programu GTK 3 i podpina się pod
+# pokazywanie okien, ale pozwala się wyładować z pamięci. GTK robi to przy starcie
+# niektórych programów (np. Spotify) i pierwsze okno wywraca program. Budujemy tę samą
+# wtyczkę ze źródeł NextKDE z zakazem wyładowania (nodelete).
+GTK_MODULE="$PREFIX_DIR/lib/gtk-3.0/modules/libkos-gtk-window-controls.so"
+
+unsafe_gtk_module() {
+    [[ -f "$GTK_MODULE" && ! -L "$GTK_MODULE" ]] && command -v readelf >/dev/null || return 1
+    local source="$SRC_DIR/shared/gtk/module/module.c"
+    # Bez haczyka albo z jego sprzątaniem lub blokadą wyładowania błędu już nie ma.
+    if [[ -f "$source" ]] && { ! grep -q 'g_signal_add_emission_hook' "$source" \
+        || grep -qE 'g_module_make_resident|g_signal_remove_emission_hook' "$source"; }; then return 1; fi
+    [[ "$(readelf -dW "$GTK_MODULE" 2>/dev/null)" != *NODELETE* ]]
+}
+
+fix_gtk_module() {
+    unsafe_gtk_module || return 0
+    local work built
+    work=$(mktemp -d) || return 0
+    built="$work/build/libkos-gtk-window-controls.so"
+    if cmake -S "$SRC_DIR/shared/gtk/module" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_MODULE_LINKER_FLAGS=-Wl,-z,nodelete >"$STATE_DIR/gtk-module.log" 2>&1 \
+        && cmake --build "$work/build" >>"$STATE_DIR/gtk-module.log" 2>&1 \
+        && [[ "$(readelf -Ws "$built")" == *gtk_module_init* ]] \
+        && install -m 0755 "$built" "$GTK_MODULE.new"; then
+        # Podmiana przez mv nie rusza programów, które mają starą wtyczkę w pamięci.
+        mv -f "$GTK_MODULE.new" "$GTK_MODULE" || true
+    fi
+    rm -rf "$work"
+    if unsafe_gtk_module; then warn "nie udało się poprawić wtyczki GTK, Spotify i podobne programy mogą się nie uruchamiać"
+    else ok "poprawiono wtyczkę GTK, przez którą nie uruchamiało się np. Spotify"; fi
+}
+
+known_issues() { unsafe_gtk_module || jumpy_scroll || double_minimize || slow_settings || mixed_style || mixed_icons || chinese_lock || double_password; }
+# fix_lock [fresh]: poprawki plików zwykłej blokady NextKDE
+fix_lock() {
+    [[ "$(current_lock)" != off ]] || return 0
+    try_fix double_password fix_password "hasło w ekranie blokady" "${1:-}"
+    if [[ "$(lock_language)" != zh ]]; then try_fix chinese_lock translate_lock "tłumaczenie ekranu blokady" "${1:-}"; fi
+}
+# fix_known_issues [fresh]: "fresh" zaraz po wgraniu nowego NextKDE
 fix_known_issues() {
-    fix_minimize
-    fix_settings
+    try_fix double_minimize fix_minimize "animacja minimalizacji"   # to ustawienie, nie plik
+    try_fix slow_settings fix_settings "szybkość okna Ustawień" "${1:-}"
+    try_fix unsafe_gtk_module fix_gtk_module "wtyczka GTK (Spotify)" "${1:-}"
+    try_fix jumpy_scroll fix_scroll "przewijanie touchpadem" "${1:-}"
+    fix_lock
     # Ponowne ustawienie tego samego wyglądu dobiera wersję jasną albo ciemną.
     if [[ "$WANT_STYLE" == keep ]] && mixed_style; then WANT_STYLE=whitesur; fi
     if [[ "$WANT_ICONS" == keep ]] && mixed_icons; then WANT_ICONS=whitesur; fi
@@ -696,6 +1670,7 @@ uninstall() {
     start_sudo
     "$SRC_DIR/tools/kosctl" uninstall
     rm -f "$SETTINGS_BIN.bin"
+    forget_qylock
     printf '\n%sGotowe. Wyloguj się i zaloguj ponownie.%s\n' "$BOLD" "$RESET"
 }
 
@@ -709,7 +1684,7 @@ main() {
             --style|--icons|--lockscreen)
                 local allowed="whitesur breeze keep"
                 if [[ "$1" == --icons ]]; then allowed="whitesur papirus breeze keep"; fi
-                if [[ "$1" == --lockscreen ]]; then allowed="on off keep"; fi
+                if [[ "$1" == --lockscreen ]]; then allowed="on off keep $(qylock_names)"; fi
                 [[ $# -ge 2 && " $allowed " == *" ${2:-} "* ]] || die "$1: dozwolone wartości to $allowed"
                 case "$1" in --style) WANT_STYLE=$2 ;; --icons) WANT_ICONS=$2 ;; *) WANT_LOCK=$2 ;; esac
                 shift ;;
@@ -739,6 +1714,7 @@ main() {
     fi
     WANT_STYLE=${WANT_STYLE:-$default}
     WANT_ICONS=${WANT_ICONS:-$default}
+    if [[ "$default" == whitesur ]]; then WANT_LOCK=${WANT_LOCK:-hollowknight}; fi
     WANT_LOCK=${WANT_LOCK:-keep}
 
     install_bootstrap
@@ -763,9 +1739,9 @@ main() {
     step "Pakiety"
     install_packages
     build_and_install
-    fix_known_issues
+    fix_known_issues fresh
     # Aktualizacja NextKDE nie odświeża wcześniej włączonego ekranu blokady.
-    if [[ "$WANT_LOCK" == keep && "$(current_lock)" == on ]]; then WANT_LOCK=on; fi
+    if [[ "$WANT_LOCK" == keep && "$(current_lock)" != off ]]; then WANT_LOCK=$(current_lock); fi
     apply_appearance
     start_desktop
     finish_appearance

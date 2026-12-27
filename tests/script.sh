@@ -14,6 +14,13 @@ is "stan po instalacji" "$(state)" current
 is "styl" "$(get kdeglobals KDE widgetStyle)" kvantum
 [[ "$(get kdeglobals Icons Theme)" == WhiteSur* ]]; is "ikony WhiteSur" $? 0
 is "squash wyłączony" "$(get kwinrc Plugins squashEnabled)" false
+lock="$HOME/.local/share/plasma/shells/org.kos.desktop/contents/lockscreen"; themes="$HOME/.local/share/nextkde-install/qylock"
+is "motyw blokady po świeżej instalacji" "$(cat "$lock/.qylock")" hollowknight
+[[ -f "$lock/qylock/Main.qml" && -f "$lock/NextKdeLockScreen.qml" ]]; is "pliki motywu blokady" $? 0
+is "ustawienia motywu wpisane do ekranu" "$(grep -c '"font": "PixelifySans"' "$lock/LockScreen.qml")" 1
+is "motyw nie wymaga modułu SDDM" "$(grep -rl 'import SddmComponents' "$themes" --include=*.qml | wc -l)" 0
+is "motyw ma własną obsługę hasła" "$(grep -c 'function submit' "$lock/QylockAuthentication.qml")" 1
+run --appearance-only --lockscreen coffee; is "zmiana motywu blokady" "$? $(cat "$lock/.qylock") $(ls "$themes")" "0 coffee coffee"
 is "kos-settings to nasz skrypt" "$(head -c 2 "$bin")" '#!'
 
 kwriteconfig6 --file kwinrc --group Plugins --key squashEnabled --delete
@@ -22,6 +29,28 @@ run --appearance-only; is "naprawia ją" "$(state)" current
 rm "$bin"; cp "$bin.bin" "$bin"   # to samo robi aktualizacja przez kosctl
 is "wykrywa nadpisane kos-settings" "$(state)" jitter
 run --appearance-only; is "naprawia je" "$(state)" current
+module="$HOME/.local/lib/gtk-3.0/modules/libkos-gtk-window-controls.so"
+stays() { readelf -dW "$module" | grep -c NODELETE; }
+is "wtyczka GTK zostaje w pamięci" "$(stays)" 1
+cp "$HOME/NextKde/.build/kosctl/apps/settings/gtk-module/libkos-gtk-window-controls.so" "$module"
+is "wykrywa wtyczkę GTK po aktualizacji" "$(state)" jitter
+run --appearance-only; is "naprawia ją" "$(state) $(stays)" "current 1"
+scrolls=("$HOME"/.config/quickshell/kos/{Kos/Ui,shared/qml}/foundation/KosKineticScroll.qml "$HOME/.local/share/shared/qml/foundation/KosKineticScroll.qml")
+is "przewijanie poprawione wszędzie" "$(grep -lF 'return mode === "pixel" &&' "${scrolls[@]}" | wc -l)" 3
+cp "$HOME/NextKde/shared/qml/foundation/KosKineticScroll.qml" "${scrolls[0]}"
+is "wykrywa przewijanie po aktualizacji" "$(state)" jitter
+run --appearance-only; is "naprawia je" "$(state) $(cmp "${scrolls[0]}" "${scrolls[1]}" && echo tak)" "current tak"
+
+# NextKDE zmieniło kod: poprawka ma się pominąć, a pliki zostać nietknięte
+sed 's/if (!movesVertical && !movesHorizontal)/if (nothingMoves())/' "$HOME/NextKde/shared/qml/foundation/KosKineticScroll.qml" > /tmp/state/nowy.qml
+cp /tmp/state/nowy.qml "${scrolls[0]}"
+is "zmieniony kod przewijania to nie usterka" "$(state)" current
+run --appearance-only; is "i zostaje bez zmian" "$? $(cmp "${scrolls[0]}" /tmp/state/nowy.qml && echo tak)" "0 tak"
+cp "${scrolls[1]}" "${scrolls[0]}"
+# Poprawka, która dałaby zepsuty plik, nie może wejść
+eval "$(sed -n '/^qml_ok() {/,/^}/p; /^replace_qml() {/,/^}/p' /tmp/i.sh)"
+mkdir -p /tmp/state/{kopia,cel}; cp "${scrolls[1]}" /tmp/state/cel/A.qml; sed 's/return false;/return (;/' "${scrolls[1]}" > /tmp/state/kopia/A.qml
+replace_qml /tmp/state/kopia /tmp/state/cel; is "zepsuty plik odrzucony" "$? $(cmp /tmp/state/cel/A.qml "${scrolls[1]}" && echo tak)" "1 tak"
 for style in none genie; do
     kwriteconfig6 --file kwinrc --group "$anim" --key HideAnimationSelection "$style"
     kwriteconfig6 --file kwinrc --group Plugins --key squashEnabled --delete
@@ -45,7 +74,39 @@ run --appearance-only; is "po przełączeniu na jasny" "$(kv) $(get kdeglobals I
 
 run --appearance-only --style breeze --icons breeze --lockscreen on; is "zmiana wyglądu: kod wyjścia" $? 0
 is "styl Breeze" "$(get kdeglobals KDE widgetStyle)" Breeze
-[[ -d "$HOME/.local/share/plasma/shells/org.kos.desktop/contents/lockscreen" ]]; is "ekran blokady włączony" $? 0
+[[ -d "$lock" && ! -e "$lock/.qylock" ]]; is "zwykła blokada NextKDE" $? 0
+is "motyw usunięty z dysku" "$(ls "$themes")" ""
+# Ekran blokady: angielski domyślnie, polski na polskim systemie, bez chińskich resztek w kodzie
+leftovers() { sed -E 's#(^|[[:space:]])//.*##' "$lock"/*.qml | grep -cP '[\x{3000}-\x{9fff}]'; }
+is "blokada po angielsku" "$(grep -c 'qsTr("Show password")' "$lock/LockScreen.qml")" 1
+is "bez chińskich resztek (en)" "$(leftovers)" 0
+LANG=pl_PL.UTF-8 run --appearance-only --lockscreen on
+is "blokada po polsku" "$(grep -c 'qsTr("Pokaż hasło")' "$lock/LockScreen.qml")" 1
+is "bez chińskich resztek (pl)" "$(leftovers)" 0
+"$HOME/NextKde/tools/kosctl" install lockscreen >/dev/null 2>&1   # tak nadpisuje ją aktualizacja
+is "wykrywa chińską blokadę" "$(state)" jitter
+run --appearance-only; is "tłumaczy ją" "$(state)" current
+held() { grep -l pendingSecret "$HOME"/.local/share/plasma/{shells,look-and-feel}/org.kos.desktop/contents/lockscreen/WakeAuthentication.qml | wc -l; }
+is "hasło czeka na pytanie systemu" "$(held)" 2
+is "nie wysyła hasła za wcześnie" "$(grep -c 'authenticator.respond(root.entry)' "$lock/LockScreen.qml")" 0
+LANG=zh_CN.UTF-8 run --appearance-only --lockscreen on
+is "poprawka hasła też na chińskim" "$(held)" 2
+is "chiński system bez zmian" "$(grep -c 'qsTr("显示密码")' "$lock/LockScreen.qml")" 1
+
+# Nowa blokada w NextKDE, do której poprawka hasła nie pasuje
+source_lock="$HOME/NextKde/apps/lockscreen/contents/lockscreen"
+sed -i 's/property var channels: \[\]/property var channels: [ ]/; s/function request()/function wake()/' "$source_lock/WakeAuthentication.qml"
+git -C "$HOME/NextKde" -c user.name=test -c user.email=test@localhost commit --quiet --all --message "nowa blokada"
+NEXTKDE_ASK_CMD=/usr/bin/false run --appearance-only --lockscreen on
+is "niepasująca poprawka nie przerywa" "$? $(grep -c '^@note Pominięto poprawki.*hasło w ekranie blokady' /tmp/state/out.log)" "0 1"
+is "plik blokady zostaje oryginalny" "$(cmp "$lock/WakeAuthentication.qml" "$source_lock/WakeAuthentication.qml" && echo tak)" tak
+is "to nie jest usterka" "$(state)" current
+run --appearance-only --lockscreen coffee
+is "motyw działa mimo nowej blokady" "$? $(cat "$lock/.qylock") $(grep -c 'function submit' "$lock/QylockAuthentication.qml")" "0 coffee 1"
+git -C "$HOME/NextKde" reset --quiet --hard HEAD~1
+
+run --appearance-only --lockscreen clockorbital; is "motyw z podkatalogu" "$? $(cat "$lock/.qylock")" "0 clockorbital"
+run --appearance-only --lockscreen off; is "zwykła blokada Plasmy" "$? $([[ -d "$lock" ]]; echo $?) $(ls "$themes")" "0 1 "
 run --style zly; is "zła opcja: błąd" $? 1
 
 run --uninstall --yes; is "odinstalowanie: kod wyjścia" $? 0

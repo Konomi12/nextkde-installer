@@ -44,6 +44,12 @@ check("instalacja", "Gotowe", "Zamknij")
 window.check()
 settle("3-aktualne")
 check("aktualne", "NextKDE jest aktualne", "Zastosuj wygląd", False)
+window.lock_box.setCurrentIndex(window.lock_box.findData("coffee"))
+settle("4b-podglad")
+good = window.lock_box.count() == 46 and window.preview.isVisible() and window.choices()[-2:] == ["--lockscreen", "coffee"]
+bad |= not good
+print("ok  " if good else "ŹLE ", "lista i podgląd blokad", flush=True)
+window.fill_options()
 window.icons_box.setCurrentIndex(window.icons_box.findData("breeze"))
 window.on_main()
 settle("4-wyglad")
