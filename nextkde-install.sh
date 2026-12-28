@@ -400,10 +400,8 @@ print_state() {
         if known_issues; then state=jitter; fi
     else state=outdated; ok "jest nowsza wersja: ${installed:0:7} -> ${latest:0:7}"
     fi
-    if [[ "$state" != none ]] && double_minimize; then warn "okna mogą drgać przy minimalizacji (działają dwie animacje naraz)"; fi
     if mixed_style || mixed_icons; then warn "jasna i ciemna wersja WhiteSur są pomieszane"; fi
     if chinese_lock; then warn "ekran blokady NextKDE jest po chińsku"; fi
-    if double_password; then warn "ekran blokady NextKDE może wymagać hasła dwa razy"; fi
     if unsafe_gtk_module; then warn "niektóre programy GTK, np. Spotify, mogą się nie uruchamiać"; fi
     if crashing_lists; then warn "Dolphin może się zamykać przy usuwaniu kilku plików"; fi
     if jumpy_scroll; then warn "lista aplikacji może wracać na początek przy przewijaniu touchpadem"; fi
@@ -711,9 +709,7 @@ translate_lock() {
     else ok "przetłumaczono ekran blokady NextKDE na angielski"; fi
 }
 
-# Od Plasmy 6.8 hasło wysłane, zanim system o nie poprosi, przepada, więc blokada NextKDE
-# wymagała wpisania go dwa razy. Poprawka pochodzi z NextKDE: PR 541, commit d14754a5
-# (GPL-2.0-or-later), jeszcze niewłączony do "main". Gdy będzie, ten krok sam się pominie.
+# Katalogi z wgranym ekranem blokady NextKDE.
 lock_dirs() {
     local root
     for root in shells look-and-feel; do
@@ -722,267 +718,6 @@ lock_dirs() {
     done
 }
 
-patched_lock() {
-    # patched_lock KATALOG KOPIA: tworzy poprawione pliki w KOPIA, oryginałów nie rusza
-    cp "$1"/{LockScreen,WakeAuthentication}.qml "$2/" 2>/dev/null \
-        && password_patch | GIT_CEILING_DIRECTORIES="$(dirname "$2")" git -C "$2" apply 2>/dev/null
-}
-double_password() {
-    [[ "$(current_lock)" != off ]] || return 1
-    local dir work found=1
-    while read -r dir; do
-        if grep -qF 'authenticator.respond(root.entry)' "$dir/LockScreen.qml" \
-            && ! grep -qF 'pendingSecret' "$dir/WakeAuthentication.qml"; then
-            work=$(mktemp -d) || continue
-            if patched_lock "$dir" "$work"; then found=0; fi
-            rm -rf "$work"
-        fi
-    done < <(lock_dirs)
-    return "$found"
-}
-
-fix_password() {
-    double_password || return 0
-    local dir work
-    while read -r dir; do
-        # Na kopii: albo wchodzi cała poprawka, albo blokada zostaje bez zmian.
-        work=$(mktemp -d) || continue
-        if patched_lock "$dir" "$work"; then replace_qml "$work" "$dir" || true; fi
-        rm -rf "$work"
-    done < <(lock_dirs)
-    if double_password; then warn "nie udało się poprawić podwójnego hasła w ekranie blokady"
-    else ok "ekran blokady przyjmuje hasło za pierwszym razem"; fi
-}
-
-password_patch() {
-    cat <<'KONIEC_POPRAWKI'
---- a/LockScreen.qml
-+++ b/LockScreen.qml
-@@ -106,10 +106,7 @@ Item {
-     Timer {
-         id: idleTimer
-         interval: 30000
--        onTriggered: {
--            root.entry = ""
--            root.clearPassword()
--        }
-+        onTriggered: root.discard()
-     }
- 
-     // PAM messages ("密码错误", hints) are status, not a permanent record.
-@@ -149,25 +146,23 @@ Item {
-         if (root.entry.length === 0)
-             return
-         wake()
--        // Identifying the authenticators is what makes the answer below land
--        // in a live PAM conversation. `startAuthenticating()` is idempotent
--        // while one is already running (it returns early on the authenticating
--        // state), and without it `respond()` posts the password into a
--        // conversation that does not exist -- the call is forwarded
--        // unconditionally, so a dead session swallows the secret and the
--        // screen simply never opens. The call in Component.onCompleted is not
--        // enough on its own: the greeter holds a grace period after the lock
--        // engages and refuses to start authenticating during it, which lands
--        // exactly on a theme that only ever asks once at load.
--        authenticator.startAuthenticating()
--        authenticator.respond(root.entry)
-+        // Never straight to `authenticator.respond()`: it is forwarded
-+        // unconditionally, so a password sent before PAM asks for one is lost
-+        // and the screen simply does not open. The request made at load does
-+        // not guarantee a prompt either -- the greeter refuses it during the
-+        // grace period after the lock engages, and Plasma 6.8 ignores it until
-+        // its PAM worker is up. The controller starts the conversation if
-+        // there is none and answers once the prompt is there.
-+        wakeAuthentication.submit(root.entry)
-         root.entry = ""
-     }
- 
--    // Escape: drop what was typed and ask the greeter to forget a pending
--    // secret. It does not unlock anything and does not blank the screen.
-+    // Escape: drop what was typed or is still waiting for the prompt, and ask
-+    // the greeter to forget a pending secret. It does not unlock anything and
-+    // does not blank the screen.
-     function discard() {
-         root.entry = ""
-+        wakeAuthentication.forget()
-         root.clearPassword()
-     }
- 
-@@ -319,7 +314,7 @@ Item {
-         // After adopting it, not before: the package builds its own image once
-         // it knows how big it is.
-         root.syncWallpaperSource()
--        authenticator.startAuthenticating()
-+        wakeAuthentication.begin()
-         inputField.forceActiveFocus()
-     }
- 
---- a/WakeAuthentication.qml
-+++ b/WakeAuthentication.qml
-@@ -8,6 +8,10 @@ import QtQuick
- // User activity may arrive after the load-time start was refused, or after a
- // noninteractive PAM conversation timed out while the password prompt stayed
- // alive. Retry only in response to activity; never keep a camera polling.
-+//
-+// This also decides when a password may be sent. respond() is forwarded
-+// whether or not PAM is waiting for an answer, and Plasma 6.8 drops one that
-+// beats the prompt, so a submitted password is held here until the prompt.
- Item {
-     id: root
- 
-@@ -16,6 +20,74 @@ Item {
-     property bool unlocked: false
-     property var channels: []
- 
-+    // "none", "prompt" (PAM is waiting for an answer) or "answered" (PAM is
-+    // checking one). `backend.state` cannot stand in for this: Plasma 6.8 sets
-+    // it to Authenticating even when its worker process was not ready and
-+    // nothing was started.
-+    property string conversation: "none"
-+    property string pendingSecret: ""
-+
-+    // Every monitor has its own view of the one authenticator, so the prompt
-+    // may have been raised before this view existed.
-+    function begin() {
-+        if (backend.state === 1 && !backend.busy && (backend.promptForSecret || backend.prompt))
-+            conversation = "prompt"
-+        start()
-+    }
-+
-+    // Returns how long PAM's failure delay still has to run, 0 if none. A
-+    // running conversation is left alone: asked again at the prompt, Plasma
-+    // 6.8.0 to 6.8.3 queue a second authentication behind the first.
-+    function start() {
-+        if (unlocked || blocked || conversation !== "none")
-+            return 0
-+        const now = Date.now()
-+        let wait = 0
-+        for (const state of channels)
-+            wait = Math.max(wait, state.retryAfter - now)
-+        if (wait > 0)
-+            return wait
-+        if (backend.state !== 1) {
-+            for (const state of channels)
-+                state.failed = false
-+        }
-+        backend.startAuthenticating()
-+        return 0
-+    }
-+
-+    function submit(secret) {
-+        if (unlocked)
-+            return
-+        pendingSecret = secret
-+        if (conversation === "prompt")
-+            deliver()
-+        else
-+            start()
-+    }
-+
-+    function deliver() {
-+        if (conversation !== "prompt" || pendingSecret.length === 0)
-+            return
-+        const secret = pendingSecret
-+        pendingSecret = ""
-+        conversation = "answered"
-+        backend.respond(secret)
-+    }
-+
-+    function forget() {
-+        pendingSecret = ""
-+    }
-+
-+    function promptRaised(text) {
-+        // Switching authenticators notifies too, with an empty text while idle.
-+        if (backend.state !== 1 && text.length === 0)
-+            return
-+        conversation = "prompt"
-+        // Not from inside the signal: Plasma 6.8 registers the call it wants
-+        // answered only after its handlers have returned.
-+        Qt.callLater(root.deliver)
-+    }
-+
-     function channelState(channel) {
-         for (const state of channels) {
-             if (state.channel === channel)
-@@ -38,19 +110,11 @@ Item {
-         if (unlocked || blocked)
-             return
-         const now = Date.now()
--        let wait = 0
-         // PamAuthenticators::Authenticating is 1. Starting the whole group in
-         // that state is a no-op in Plasma 6.7, even if one channel has failed.
--        if (backend.state !== 1) {
--            for (const state of channels)
--                wait = Math.max(wait, state.retryAfter - now)
--            if (wait <= 0) {
--                for (const state of channels)
--                    state.failed = false
--                backend.startAuthenticating()
--                return
--            }
--        } else {
-+        const groupRunning = backend.state === 1
-+        let wait = start()
-+        if (groupRunning) {
-             for (const state of channels) {
-                 const channel = state.channel
-                 if (!state.failed || !channel || channel.busy)
-@@ -78,12 +142,41 @@ Item {
-         onTriggered: root.authenticate()
-     }
- 
-+    // Neither the end of the grace period nor a ready worker is announced to
-+    // the theme, so ask again -- but only while a password is waiting, which
-+    // the lock screen's idle timer bounds.
-+    Timer {
-+        interval: 100
-+        repeat: true
-+        running: root.pendingSecret.length > 0 && root.conversation === "none"
-+            && !root.blocked && !root.unlocked
-+        onTriggered: root.start()
-+    }
-+
-     Connections {
-         target: root.backend
- 
-+        function onPromptChanged() {
-+            root.promptRaised(root.backend.prompt)
-+        }
-+
-+        function onPromptForSecretChanged() {
-+            root.promptRaised(root.backend.promptForSecret)
-+        }
-+
-+        function onStateChanged() {
-+            if (root.backend.state !== 1)
-+                root.conversation = "none"
-+        }
-+
-         function onFailed(kind, channel) {
--            if (kind !== 0 && channel)
-+            if (kind === 0) {
-+                // One rejection must not spend a second attempt by itself.
-+                root.conversation = "none"
-+                root.forget()
-+            } else if (channel) {
-                 root.channelState(channel).failed = true
-+            }
-         }
- 
-         function onLoginFailedDelayStarted(kind, channel, usecDelay) {
-@@ -92,6 +185,7 @@ Item {
- 
-         function onSucceeded() {
-             root.unlocked = true
-+            root.forget()
-             activityTimer.stop()
-             root.channels = []
-         }
-KONIEC_POPRAWKI
-}
-
-# change NAZWA FUNKCJA WARTOŚĆ: nieudany dodatek nie przerywa instalacji NextKDE
 change() {
     if "$2" "$3"; then ok "$1: $3"; else FAILED+=("$1"); warn "nie udało się zmienić: $1"; fi
 }
@@ -1079,50 +814,6 @@ fix_scroll() {
     done < <(scroll_files)
     if jumpy_scroll; then warn "nie udało się poprawić przewijania listy aplikacji"
     else ok "lista aplikacji nie wraca na początek przy przewijaniu touchpadem (po ponownym zalogowaniu)"; fi
-}
-
-# ── Drganie okien przy minimalizacji ─────────────────────────────────────────
-# NextKDE wyłącza animację minimalizacji KDE dopiero po wybraniu stylu w swoich
-# Ustawieniach. Po świeżej instalacji działają więc obie naraz i okna drgają.
-# Style "none" i "genie" celowo korzystają z animacji KDE, więc ich nie ruszamy.
-DOCK_ANIMATION=Effect-kos_dock_window_animation
-
-double_minimize() {
-    local style key
-    [[ "$(read_kde kwinrc Plugins kos_dock_window_animationEnabled)" == true ]] || return 1
-    for key in HideAnimationSelection HideAnimation AnimationStyle; do
-        style=$(read_kde kwinrc "$DOCK_ANIMATION" "$key")
-        if [[ -n "$style" ]]; then break; fi
-    done
-    [[ "${style:-scale}" == scale ]] || return 1
-    # Squash jest w KDE domyślnie włączony, więc brak wpisu też oznacza "włączony".
-    [[ "$(read_kde kwinrc Plugins squashEnabled)" != false || "$(read_kde kwinrc Plugins magiclampEnabled)" == true ]]
-}
-
-fix_minimize() {
-    double_minimize || return 0
-    local effect old
-    kwin_bool() { kwriteconfig6 --file kwinrc --group "$1" --key "$2" --type bool "$3"; }
-    # Te same wpisy, które robi NextKDE, żeby jego Ustawienia i odinstalowanie
-    # umiały przywrócić poprzednie wartości.
-    if [[ "$(read_kde kwinrc "$DOCK_ANIMATION" NativeEffectsManaged)" != true ]]; then
-        for effect in magiclamp squash; do
-            old=$(read_kde kwinrc Plugins "${effect}Enabled")
-            kwin_bool "$DOCK_ANIMATION" "Previous-${effect}EnabledPresent" "$([[ -n "$old" ]] && echo true || echo false)"
-            kwin_bool "$DOCK_ANIMATION" "Previous-${effect}Enabled" "${old:-false}"
-        done
-        kwin_bool "$DOCK_ANIMATION" NativeEffectsManaged true
-    fi
-    kwriteconfig6 --file kwinrc --group "$DOCK_ANIMATION" --key HideAnimationSelection scale
-    kwriteconfig6 --file kwinrc --group "$DOCK_ANIMATION" --key HideAnimation scale
-    for effect in magiclamp squash; do
-        kwin_bool Plugins "${effect}Enabled" false
-        # Od razu w tej sesji; bez działającego KWin zadziała po zalogowaniu.
-        dbus-send --session --print-reply --reply-timeout=3000 --dest=org.kde.KWin /Effects \
-            org.kde.kwin.Effects.unloadEffect "string:$effect" >/dev/null 2>&1 || true
-    done
-    if double_minimize; then warn "nie udało się wyłączyć podwójnej animacji minimalizacji"
-    else ok "wyłączono podwójną animację minimalizacji (okna drgały)"; fi
 }
 
 # ── Lagujące okno Ustawień NextKDE ───────────────────────────────────────────
@@ -1306,8 +997,8 @@ apply_qylock() {
     forget_qylock "$name"
 }
 
-# Obsługa hasła dla motywów qylock: WakeAuthentication.qml z NextKDE (commit 1c233da)
-# z poprawką z PR 541. Własna kopia, żeby zmiany w NextKDE nie zablokowały odblokowania.
+# Obsługa hasła dla motywów qylock: WakeAuthentication.qml z NextKDE
+# (commit 9b6b3b5, PR 541). Własna kopia, żeby zmiany w NextKDE nie zablokowały odblokowania.
 qylock_authentication() {
     cat <<'KONIEC_HASLA'
 /*
@@ -1695,16 +1386,14 @@ fix_gtk_module() {
     else ok "poprawiono wtyczkę GTK, przez którą nie uruchamiało się np. Spotify"; fi
 }
 
-known_issues() { unsafe_gtk_module || crashing_lists || jumpy_scroll || double_minimize || slow_settings || mixed_style || mixed_icons || chinese_lock || double_password; }
+known_issues() { unsafe_gtk_module || crashing_lists || jumpy_scroll || slow_settings || mixed_style || mixed_icons || chinese_lock; }
 # fix_lock [fresh]: poprawki plików zwykłej blokady NextKDE
 fix_lock() {
     [[ "$(current_lock)" != off ]] || return 0
-    try_fix double_password fix_password "hasło w ekranie blokady" "${1:-}"
     if [[ "$(lock_language)" != zh ]]; then try_fix chinese_lock translate_lock "tłumaczenie ekranu blokady" "${1:-}"; fi
 }
 # fix_known_issues [fresh]: "fresh" zaraz po wgraniu nowego NextKDE
 fix_known_issues() {
-    try_fix double_minimize fix_minimize "animacja minimalizacji"   # to ustawienie, nie plik
     try_fix slow_settings fix_settings "szybkość okna Ustawień" "${1:-}"
     try_fix unsafe_gtk_module fix_gtk_module "wtyczka GTK (Spotify)" "${1:-}"
     try_fix jumpy_scroll fix_scroll "przewijanie touchpadem" "${1:-}"

@@ -16,7 +16,7 @@ i wydać nowy AppImage. Odpowiadaj po polsku, prostym językiem. Komunikaty prog
 
 1. Przeczytaj `README.md` i `nextkde-install.sh` (cała logika jest w tym jednym pliku).
 2. Zobacz, co zmieniło się w NextKDE od ostatniego wydania instalatora, zwłaszcza w
-   `tools/kosctl`, `kwin/`, `platform/src/windowanimation/` i `apps/settings/src/main.cpp`:
+   `tools/kosctl`, `kwin/`, `apps/lockscreen/` i `apps/settings/src/main.cpp`:
    `git clone https://github.com/NextKde/NextKde`, potem `git log --since=<data wydania>`.
 3. Sprawdź punkty z tabeli „Od czego zależymy”.
 4. Zrób najmniejszą potrzebną zmianę. Usuń obejście, jeśli NextKDE naprawił przyczynę.
@@ -34,7 +34,6 @@ Jeśli wszystko przechodzi bez zmian, powiedz to i nie twórz pustego wydania.
 | `KOS_SUDO_ASKPASS=1` w `kosctl` | hasło z okna | czy nadal włącza `sudo -A` |
 | `~/.local/share/kos/release.json`, pole `revision` | `installed_revision` | czy plik i pole istnieją |
 | `~/.local/share/kos/kwin-system-files.manifest` | `plugins_match_kwin` | czy nadal powstaje |
-| `platform/src/windowanimation/NativeGenie.h` | `fix_minimize` | czy klucze w `kwinrc` są te same |
 | `~/.local/bin/kos-settings` | `fix_settings` | czy to nadal samodzielny program ELF w tym katalogu |
 
 ## Jak działają poprawki
@@ -54,9 +53,9 @@ otoczenie, więc nadal sprawdzaj poprawki przy każdej aktualizacji.
 
 ## Obejścia błędów NextKDE
 
-- `fix_minimize`: po świeżej instalacji działają naraz animacje minimalizacji z KDE
-  (`squash`) i z NextKDE, więc okna drgają. Usuń to, gdy `kosctl install` sam
-  wyłączy `squash` przy stylu `scale`. Stylów `none` i `genie` nie wolno ruszać.
+Usunięte, bo NextKDE naprawił je 2026-12-28: podwójna animacja minimalizacji (PR 608) i hasło
+wpisywane dwa razy na ekranie blokady (PR 541). Test nadal pilnuje, że blokada ma `pendingSecret`.
+
 - `fix_settings`: okno Ustawień NextKDE przy zmianie rozmiaru czekało 50 ms na klatkę
   (3 odświeżenia przy 60 Hz), a z `QSG_NO_VSYNC=1` czeka około 2 ms. Zmierzone na
   Qt 6.12.1 i KWin 6.8.4. Aktualizacja NextKDE nadpisuje ten plik, więc skrypt odtwarza
@@ -72,13 +71,6 @@ otoczenie, więc nadal sprawdzaj poprawki przy każdej aktualizacji.
   `zh_CN`, `qsTr` bez plików tłumaczeń). Skrypt podmienia je we wgranej kopii według tabeli
   `LOCK_TEXTS`: po polsku na polskim systemie, po angielsku na innych. Gdy test zgłosi
   „chińskie resztki”, dopisz nowe teksty do tabeli. Usuń to, gdy NextKDE doda tłumaczenia.
-
-- `fix_password`: od Plasmy 6.8 `respond()` wysłane przed pytaniem PAM przepada, więc blokada
-  NextKDE wymagała hasła dwa razy (zgłoszenie 521). Skrypt nakłada na wgraną kopię poprawkę
-  z PR 541 (commit d14754a5), a gdy w plikach jest już `pendingSecret`, pomija ją. Usuń ją po
-  włączeniu PR do `main`. Jeśli przestanie się nakładać, przeczytaj nową wersję PR i ją
-  podmień. Nie pobieraj jej automatycznie, bo ten kod obsługuje hasło. Testy nie sprawdzają
-  samego odblokowania.
 
 - `fix_gtk_module`: wtyczka `shared/gtk/module/module.c` dodaje haczyki
   (`g_signal_add_emission_hook`), ale pozwala się wyładować, więc Spotify padał przy pierwszym
@@ -153,6 +145,11 @@ Znane ograniczenie: ponowna instalacja po odinstalowaniu nie udaje się w piasko
 `kreadconfig6 --type bool`, które przy wartości `false` zwraca kod 1 i przerywa skrypt.
 Dzieje się to tylko bez działającego KWin, więc nie na zwykłym pulpicie. Dlatego
 `tests/run.sh` zaczyna każdy test od pustego katalogu domowego.
+
+Gdy NextKDE zacznie wymagać pakietu, którego nie masz, test świeżej instalacji zatrzyma się na
+„Nadal brakuje pakietów”. Zainstaluj go albo rozpakuj pakiet z repozytorium dystrybucji do
+`.sandbox-extra` (razem z `.PKGINFO` jako `.sandbox-extra/pkg/NAZWA`): piaskownica nałoży
+`.sandbox-extra/usr` na `/usr` tylko do odczytu.
 
 ## Nowe wydanie
 

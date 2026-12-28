@@ -39,7 +39,6 @@ najnowszy `main`. Zmiany są potrzebne, gdy:
   `uninstall`, `doctor` i `install lockscreen`);
 - chcesz nowszy WhiteSur: zmień `WHITESUR_KDE_REV` i `WHITESUR_ICONS_REV` po przejrzeniu
   nowej wersji, bo `install.sh` ikon jest uruchamiany;
-- NextKDE sam zacznie wyłączać efekt `squash` po instalacji: wtedy `fix_minimize` jest zbędne;
 - okno Ustawień NextKDE przestanie lagować przy zmianie rozmiaru bez `QSG_NO_VSYNC`:
   wtedy `fix_settings` jest zbędne;
 - wtyczka GTK w NextKDE przestanie wyładowywać się z pamięci (psuła m.in. Spotify):
@@ -48,9 +47,7 @@ najnowszy `main`. Zmiany są potrzebne, gdy:
   `fix_scroll` jest zbędne;
 - Kvantum przestanie zapętlać paski przewijania (Dolphin zamykał się przy usuwaniu kilku
   plików): wtedy `fix_scrollbars` jest zbędne;
-- ekran blokady NextKDE dostanie tłumaczenia albo poprawkę podwójnego hasła
-  ([PR 541](https://github.com/NextKde/NextKde/pull/541)): wtedy zbędne są
-  `translate_lock` i `fix_password`.
+- ekran blokady NextKDE dostanie tłumaczenia: wtedy `translate_lock` jest zbędne.
 
 Starszy AppImage też radzi sobie z takimi zmianami: przed każdą poprawką sprawdza, czy błąd
 nadal jest w pobranym kodzie. Jeśli nie, pomija ją, zostawia oryginalne pliki i pisze o tym
@@ -68,7 +65,6 @@ tests/run.sh
 
 ## Źródła
 
-Logo pochodzi z NextKDE (GPL-3.0). Poprawka hasła w `password_patch`
-i obsługa hasła w `qylock_authentication` pochodzą
-z PR 541 w NextKDE (GPL-2.0-or-later). WhiteSur (GPL-3.0, vinceliuice) jest pobierany dopiero
+Logo pochodzi z NextKDE (GPL-3.0). Obsługa hasła w `qylock_authentication`
+pochodzi z NextKDE (PR 541, GPL-2.0-or-later). WhiteSur (GPL-3.0, vinceliuice) jest pobierany dopiero
 podczas instalacji i nie jest częścią tego repozytorium.

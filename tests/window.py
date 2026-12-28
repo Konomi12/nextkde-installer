@@ -1,7 +1,6 @@
 """Sprawdza okno w piaskownicy: stany, przyciski i zrzuty do .sandbox/state."""
 import importlib.util
 import os
-import subprocess
 import sys
 import time
 
@@ -54,7 +53,8 @@ window.icons_box.setCurrentIndex(window.icons_box.findData("breeze"))
 window.on_main()
 settle("4-wyglad")
 check("zmiana wyglądu", "Wygląd zmieniony", "Wróć")
-subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Plugins", "--key", "squashEnabled", "--delete"], check=True)
+settings = os.path.expanduser("~/.local/bin/kos-settings")   # to samo robi aktualizacja przez kosctl
+os.replace(settings + ".bin", settings)
 window.on_main()
 settle("5-usterka")
 check("usterka", "Znaleziono drobną usterkę", "Napraw")

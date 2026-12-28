@@ -1,3 +1,4 @@
 #!/usr/bin/bash
 if [[ "$1" == -Q && ( "$2" == ninja || "$2" == cliphist ) && ! -e /tmp/state/pkgs-installed ]]; then exit 1; fi
+[[ "$1" == -Q && -n "$2" && -e "/tmp/extra-pkg/$2" ]] && exit 0
 exec /usr/bin/pacman "$@"
